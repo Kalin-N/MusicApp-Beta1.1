@@ -17,6 +17,7 @@ import android.os.Binder
 import android.os.Build
 import android.os.IBinder
 import android.graphics.Bitmap
+import android.os.SystemClock
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
@@ -116,22 +117,36 @@ class MusicService : Service(), AudioManager.OnAudioFocusChangeListener {
 
     private fun showNotification(song: Song, isPlaying: Boolean, artBitmap: Bitmap?) {
         val state = if (isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
-        mediaSession?.setPlaybackState(PlaybackStateCompat.Builder()
-            .setState(state, getCurrentPosition().toLong(), 1f)
-            .setActions(PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or
-                       PlaybackStateCompat.ACTION_SKIP_TO_NEXT or PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
-                       PlaybackStateCompat.ACTION_SEEK_TO or PlaybackStateCompat.ACTION_PLAY_PAUSE)
-            .build())
+        
+        // Update MediaSession State first
+        val playbackState = PlaybackStateCompat.Builder()
+            .setState(state, getCurrentPosition().toLong(), 1f, SystemClock.elapsedRealtime())
+            .setActions(
+                PlaybackStateCompat.ACTION_PLAY or
+                PlaybackStateCompat.ACTION_PAUSE or
+                PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+                PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
+                PlaybackStateCompat.ACTION_STOP or
+                PlaybackStateCompat.ACTION_SEEK_TO or
+                PlaybackStateCompat.ACTION_PLAY_PAUSE
+            )
+            .build()
+        mediaSession?.setPlaybackState(playbackState)
 
-        mediaSession?.setMetadata(MediaMetadataCompat.Builder()
+        // Update MediaSession Metadata
+        val metadata = MediaMetadataCompat.Builder()
             .putString(MediaMetadataCompat.METADATA_KEY_TITLE, song.title)
             .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, song.artist)
+            .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, song.album)
             .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, song.duration)
             .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, artBitmap)
-            .build())
+            .build()
+        mediaSession?.setMetadata(metadata)
 
-        val intent = Intent(this, MainActivity::class.java)
-        val pendingIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
         val playPauseAction = if (isPlaying) {
             NotificationCompat.Action(
@@ -148,11 +163,13 @@ class MusicService : Service(), AudioManager.OnAudioFocusChangeListener {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(song.title)
             .setContentText(song.artist)
+            .setSubText(song.album)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setLargeIcon(artBitmap)
             .setContentIntent(pendingIntent)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(isPlaying)
+            .setShowWhen(false)
             .setStyle(androidx.media.app.NotificationCompat.MediaStyle()
                 .setMediaSession(mediaSession?.sessionToken)
                 .setShowActionsInCompactView(0, 1, 2))
@@ -164,12 +181,7 @@ class MusicService : Service(), AudioManager.OnAudioFocusChangeListener {
         if (isPlaying) {
             startForeground(NOTIFICATION_ID, notification)
         } else {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                stopForeground(STOP_FOREGROUND_DETACH)
-            } else {
-                @Suppress("DEPRECATION")
-                stopForeground(false)
-            }
+            stopForeground(false)
             val manager = getSystemService(NotificationManager::class.java)
             manager.notify(NOTIFICATION_ID, notification)
         }

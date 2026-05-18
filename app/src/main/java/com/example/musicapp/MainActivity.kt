@@ -39,6 +39,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -143,6 +145,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -707,7 +710,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     // Актуализирай също playSong и seekTo за да записват състоянието
     fun playSong(song: Song, sourceQueue: List<Song> = filteredSongs) {
         originalQueue = sourceQueue; updateQueue(); currentSong.value = song; playerPosition.floatValue = 0f; playerDuration.floatValue = song.duration.toFloat()
-        currentLyrics.value = null; isLyricsVisible.value = false
+        if (isLyricsVisible.value) fetchLyrics(song) else currentLyrics.value = null
         if (song.isVideo) {
             musicService?.pauseMusic()
             isPlaying.value = true
@@ -854,11 +857,23 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Lyrics Fetching
+    fun saveManualLyrics(song: Song, lyrics: String) {
+        prefs.edit().putString("manual_lyrics_${song.id}", lyrics).apply()
+        currentLyrics.value = lyrics
+    }
+
     fun fetchLyrics(song: Song) {
         viewModelScope.launch {
             isLyricsLoading.value = true
             isLyricsVisible.value = true
             currentLyrics.value = null
+
+            val manual = prefs.getString("manual_lyrics_${song.id}", null)
+            if (manual != null) {
+                currentLyrics.value = manual
+                isLyricsLoading.value = false
+                return@launch
+            }
 
             val result = withContext(Dispatchers.IO) {
                 try {
@@ -1098,6 +1113,9 @@ class MainActivity : ComponentActivity() {
         val song = vm.currentSong.value ?: return
         val context = LocalContext.current
         var coverBitmap by remember(song.id) { mutableStateOf<android.graphics.Bitmap?>(null) }
+        
+        var dragOffset by remember { mutableStateOf(0f) }
+        var verticalDragOffset by remember { mutableStateOf(0f) }
 
         LaunchedEffect(song.id) {
             withContext(Dispatchers.IO) {
@@ -1112,7 +1130,24 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        Box(modifier = Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()) {
+        Box(modifier = Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragEnd = {
+                        if (dragOffset > 100) vm.previousSong()
+                        else if (dragOffset < -100) vm.nextSong()
+                        else if (verticalDragOffset < -150) vm.fetchLyrics(song)
+                        dragOffset = 0f
+                        verticalDragOffset = 0f
+                    },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        dragOffset += dragAmount.x
+                        verticalDragOffset += dragAmount.y
+                    }
+                )
+            }
+        ) {
             Column(
                 modifier = Modifier.fillMaxSize().padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -1289,6 +1324,7 @@ class MainActivity : ComponentActivity() {
                 enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
                 exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
             ) {
+                var showAddLyrics by remember { mutableStateOf(false) }
                 Box(
                     modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.95f))
                         .padding(24.dp)
@@ -1318,18 +1354,75 @@ class MainActivity : ComponentActivity() {
                         } else {
                             Column(
                                 modifier = Modifier.fillMaxSize()
-                                    .verticalScroll(rememberScrollState())
                             ) {
-                                Text(
-                                    vm.currentLyrics.value ?: "",
-                                    color = Color.White,
-                                    fontSize = 18.sp,
-                                    lineHeight = 28.sp
-                                )
-                                Spacer(Modifier.height(100.dp))
+                                Column(
+                                    modifier = Modifier.weight(1f)
+                                        .verticalScroll(rememberScrollState())
+                                ) {
+                                    Text(
+                                        vm.currentLyrics.value ?: "",
+                                        color = Color.White,
+                                        fontSize = 18.sp,
+                                        lineHeight = 28.sp,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Spacer(Modifier.height(40.dp))
+                                }
+                                
+                                Button(
+                                    onClick = { showAddLyrics = true },
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = JungleGreen.copy(alpha = 0.2f))
+                                ) {
+                                    Icon(Icons.Default.Add, null, tint = JungleGreen)
+                                    Text(" Edit / Add Lyrics", color = JungleGreen)
+                                }
                             }
                         }
                     }
+                }
+                
+                if (showAddLyrics) {
+                    var text by remember { mutableStateOf(vm.currentLyrics.value ?: "") }
+                    AlertDialog(
+                        onDismissRequest = { showAddLyrics = false },
+                        containerColor = Color(0xFF1E1E1E),
+                        title = {
+                            Column {
+                                Text("Add Manual Lyrics", color = Color.White)
+                                TextButton(onClick = {
+                                    val query = "${song.title} ${song.artist} lyrics"
+                                    val url = "https://www.google.com/search?q=${Uri.encode(query)}"
+                                    openLink(context, url, url)
+                                }) {
+                                    Icon(Icons.Default.Search, null, tint = JungleGreen, modifier = Modifier.size(18.dp))
+                                    Text(" Search on Google", color = JungleGreen, fontSize = 14.sp)
+                                }
+                            }
+                        },
+                        text = {
+                            TextField(
+                                value = text,
+                                onValueChange = { text = it },
+                                modifier = Modifier.fillMaxWidth().height(200.dp),
+                                placeholder = { Text("Paste lyrics here...", color = Color.Gray) },
+                                colors = TextFieldDefaults.colors(
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White
+                                )
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                vm.saveManualLyrics(song, text)
+                                showAddLyrics = false
+                            }) { Text("Save", color = JungleGreen) }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showAddLyrics = false }) { Text("Cancel", color = Color.Gray) }
+                        }
+                    )
                 }
             }
         }
@@ -2195,7 +2288,13 @@ class MainActivity : ComponentActivity() {
                     val ctx = LocalContext.current
                     Row(
                         modifier = Modifier.fillMaxWidth().combinedClickable(
-                            onClick = { vm.playSong(s, songs) },
+                            onClick = { 
+                                if (vm.currentSong.value?.id == s.id) {
+                                    vm.isNowPlayingFull.value = true
+                                } else {
+                                    vm.playSong(s, songs)
+                                }
+                            },
                             onLongClick = { onEdit?.invoke(s) }).padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
