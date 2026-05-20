@@ -12,8 +12,8 @@ android {
         applicationId = "com.example.musicapp"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1-beta"
+        versionCode = 3
+        versionName = "1.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -60,6 +60,7 @@ dependencies {
 
     // Media & Audio
     implementation(libs.androidx.media)
+    implementation(libs.coil.compose)
 
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))

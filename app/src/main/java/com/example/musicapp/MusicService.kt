@@ -3,7 +3,6 @@ package com.example.musicapp
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
@@ -17,19 +16,24 @@ import android.os.Binder
 import android.os.Build
 import android.os.IBinder
 import android.graphics.Bitmap
+import android.os.Bundle
 import android.os.SystemClock
+import android.support.v4.media.MediaBrowserCompat
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.app.NotificationCompat
+import androidx.media.MediaBrowserServiceCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 
-class MusicService : Service(), AudioManager.OnAudioFocusChangeListener {
+class MusicService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusChangeListener {
     private var mediaPlayer: MediaPlayer? = null
     private var mediaSession: MediaSessionCompat? = null
     private lateinit var audioManager: AudioManager
@@ -37,10 +41,14 @@ class MusicService : Service(), AudioManager.OnAudioFocusChangeListener {
     private val binder = MusicBinder()
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var currentSong: Song? = null
+    private var currentArt: Bitmap? = null
     private var wasPlayingBeforeFocusLoss = false
 
     private val CHANNEL_ID = "MusicServiceChannel"
     private val NOTIFICATION_ID = 1
+
+    // Root ID for Android Auto
+    private val MEDIA_ROOT_ID = "root_id"
 
     // Callback to notify ViewModel of changes
     var onStateChanged: ((Boolean) -> Unit)? = null
@@ -48,6 +56,7 @@ class MusicService : Service(), AudioManager.OnAudioFocusChangeListener {
     var onPrepared: ((Int) -> Unit)? = null
     var onNext: (() -> Unit)? = null
     var onPrevious: (() -> Unit)? = null
+    var onSeek: ((Int) -> Unit)? = null
 
     private var updateJob: Job? = null
 
@@ -62,21 +71,99 @@ class MusicService : Service(), AudioManager.OnAudioFocusChangeListener {
                 override fun onPause() { pauseMusic() }
                 override fun onSkipToNext() { onNext?.invoke() }
                 override fun onSkipToPrevious() { onPrevious?.invoke() }
-                override fun onSeekTo(pos: Long) { this@MusicService.seekTo(pos.toInt()) }
+                override fun onSeekTo(pos: Long) { 
+                    this@MusicService.seekTo(pos.toInt())
+                    onSeek?.invoke(pos.toInt())
+                }
+                override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) {
+                    // Try to find the song in cache and play it
+                    val prefs = getSharedPreferences("MusicAppPrefs", Context.MODE_PRIVATE)
+                    val cached = prefs.getString("cached_songs", null)
+                    if (cached != null && mediaId != null) {
+                        try {
+                            val arr = JSONArray(cached)
+                            for (i in 0 until arr.length()) {
+                                val obj = arr.getJSONObject(i)
+                                if (obj.getLong("id").toString() == mediaId) {
+                                    val song = Song(
+                                        id = obj.getLong("id"),
+                                        title = obj.getString("title"),
+                                        artist = obj.getString("artist"),
+                                        album = obj.getString("album"),
+                                        genre = obj.optString("genre", "Unknown"),
+                                        duration = obj.getLong("duration"),
+                                        path = obj.getString("path"),
+                                        uri = obj.getString("uri"),
+                                        isVideo = obj.getBoolean("isVideo"),
+                                        dateAdded = obj.optLong("dateAdded", System.currentTimeMillis())
+                                    )
+                                    playMusic(song)
+                                    break
+                                }
+                            }
+                        } catch (e: Exception) { e.printStackTrace() }
+                    }
+                }
+                override fun onStop() { stopForegroundService() }
             })
-            isActive = true
+            isActive = false // Ensure it's false by default
+        }
+        sessionToken = mediaSession?.sessionToken
+    }
+
+    override fun onGetRoot(clientPackageName: String, clientUid: Int, rootHints: Bundle?): BrowserRoot? {
+        // Basic validation could go here
+        return BrowserRoot(MEDIA_ROOT_ID, null)
+    }
+
+    override fun onLoadChildren(parentId: String, result: Result<MutableList<MediaBrowserCompat.MediaItem>>) {
+        if (parentId == MEDIA_ROOT_ID) {
+            val items = mutableListOf<MediaBrowserCompat.MediaItem>()
+            val prefs = getSharedPreferences("MusicAppPrefs", Context.MODE_PRIVATE)
+            val cached = prefs.getString("cached_songs", null)
+            
+            if (cached != null) {
+                try {
+                    val arr = JSONArray(cached)
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.getJSONObject(i)
+                        val id = obj.getLong("id").toString()
+                        val title = obj.getString("title")
+                        val artist = obj.getString("artist")
+                        val uri = obj.getString("uri")
+                        
+                        val description = MediaBrowserCompat.MediaItem(
+                            android.support.v4.media.MediaDescriptionCompat.Builder()
+                                .setMediaId(id)
+                                .setTitle(title)
+                                .setSubtitle(artist)
+                                .setMediaUri(Uri.parse(uri))
+                                .build(),
+                            MediaBrowserCompat.MediaItem.FLAG_PLAYABLE
+                        )
+                        items.add(description)
+                    }
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+            }
+            result.sendResult(items)
+        } else {
+            result.sendResult(mutableListOf())
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        if (intent == null) return START_STICKY
+        when (intent.action) {
             "ACTION_PLAY" -> resumeMusic()
             "ACTION_PAUSE" -> pauseMusic()
+            "ACTION_PLAY_PAUSE" -> togglePlayPause()
             "ACTION_NEXT" -> onNext?.invoke()
             "ACTION_PREVIOUS" -> onPrevious?.invoke()
             "ACTION_STOP" -> stopForegroundService()
         }
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     private fun createNotificationChannel() {
@@ -94,31 +181,48 @@ class MusicService : Service(), AudioManager.OnAudioFocusChangeListener {
     }
 
     private fun updateNotification(song: Song?, isPlaying: Boolean) {
-        if (song == null) return
+        if (song == null) {
+            mediaSession?.isActive = false
+            stopForeground(true)
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.cancel(NOTIFICATION_ID)
+            MusicWidgetProvider.updateAllWidgets(this, null, false)
+            return
+        }
+        
+        MusicWidgetProvider.updateAllWidgets(this, song, isPlaying)
+        
+        val songChanged = song.id != currentSong?.id
         currentSong = song
 
-        // Initial update without art for immediate response
-        showNotification(song, isPlaying, null)
-
-        updateJob?.cancel()
-        updateJob = serviceScope.launch {
-            val artBitmap = withContext(Dispatchers.IO) {
-                try {
-                    val retriever = MediaMetadataRetriever()
-                    retriever.setDataSource(this@MusicService, Uri.parse(song.uri))
-                    val artBytes = retriever.embeddedPicture
-                    retriever.release()
-                    if (artBytes != null) BitmapFactory.decodeByteArray(artBytes, 0, artBytes.size) else null
-                } catch (e: Exception) { null }
+        if (songChanged) {
+            currentArt = null // Clear old art
+            // Show initial notification without art or with old art? 
+            // Better show with null first to be responsive if it's a new song
+            showNotification(song, isPlaying, null)
+            
+            updateJob?.cancel()
+            updateJob = serviceScope.launch {
+                val artBitmap = withContext(Dispatchers.IO) {
+                    try {
+                        val retriever = MediaMetadataRetriever()
+                        retriever.setDataSource(this@MusicService, Uri.parse(song.uri))
+                        val artBytes = retriever.embeddedPicture
+                        retriever.release()
+                        if (artBytes != null) BitmapFactory.decodeByteArray(artBytes, 0, artBytes.size) else null
+                    } catch (e: Exception) { null }
+                }
+                currentArt = artBitmap
+                showNotification(song, isPlaying, artBitmap)
             }
-            showNotification(song, isPlaying, artBitmap)
+        } else {
+            // Song didn't change, just update state/buttons
+            showNotification(song, isPlaying, currentArt)
         }
     }
 
-    private fun showNotification(song: Song, isPlaying: Boolean, artBitmap: Bitmap?) {
+    private fun updatePlaybackState(isPlaying: Boolean) {
         val state = if (isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
-        
-        // Update MediaSession State first
         val playbackState = PlaybackStateCompat.Builder()
             .setState(state, getCurrentPosition().toLong(), 1f, SystemClock.elapsedRealtime())
             .setActions(
@@ -132,6 +236,10 @@ class MusicService : Service(), AudioManager.OnAudioFocusChangeListener {
             )
             .build()
         mediaSession?.setPlaybackState(playbackState)
+    }
+
+    private fun showNotification(song: Song, isPlaying: Boolean, artBitmap: Bitmap?) {
+        updatePlaybackState(isPlaying)
 
         // Update MediaSession Metadata
         val metadata = MediaMetadataCompat.Builder()
@@ -140,8 +248,10 @@ class MusicService : Service(), AudioManager.OnAudioFocusChangeListener {
             .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, song.album)
             .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, song.duration)
             .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, artBitmap)
+            .putBitmap(MediaMetadataCompat.METADATA_KEY_ART, artBitmap)
             .build()
         mediaSession?.setMetadata(metadata)
+        mediaSession?.isActive = true
 
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -163,7 +273,6 @@ class MusicService : Service(), AudioManager.OnAudioFocusChangeListener {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(song.title)
             .setContentText(song.artist)
-            .setSubText(song.album)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setLargeIcon(artBitmap)
             .setContentIntent(pendingIntent)
@@ -179,7 +288,11 @@ class MusicService : Service(), AudioManager.OnAudioFocusChangeListener {
             .build()
 
         if (isPlaying) {
-            startForeground(NOTIFICATION_ID, notification)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
         } else {
             stopForeground(false)
             val manager = getSystemService(NotificationManager::class.java)
@@ -195,19 +308,22 @@ class MusicService : Service(), AudioManager.OnAudioFocusChangeListener {
     override fun onAudioFocusChange(focusChange: Int) {
         when (focusChange) {
             AudioManager.AUDIOFOCUS_LOSS -> {
+                // Permanent loss of audio focus (e.g. another music player started)
                 wasPlayingBeforeFocusLoss = false
                 pauseMusic()
             }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, 
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                // Short-term loss (e.g. phone call, Instagram video)
                 wasPlayingBeforeFocusLoss = mediaPlayer?.isPlaying == true
-                if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-                    pauseMusic()
-                } else {
-                    mediaPlayer?.setVolume(0.2f, 0.2f)
-                }
+                pauseMusic()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                // Short-term loss where we can just lower volume (e.g. navigation, notification)
+                wasPlayingBeforeFocusLoss = mediaPlayer?.isPlaying == true
+                mediaPlayer?.setVolume(0.2f, 0.2f)
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
+                // Re-gained audio focus
                 mediaPlayer?.setVolume(1.0f, 1.0f)
                 if (wasPlayingBeforeFocusLoss) {
                     resumeMusic()
@@ -238,6 +354,16 @@ class MusicService : Service(), AudioManager.OnAudioFocusChangeListener {
     fun playMusic(song: Song) {
         if (!requestAudioFocus()) return
         
+        currentSong = song // Set it immediately
+        
+        // Ensure service is started
+        val intent = Intent(this, MusicService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(intent)
+        } else {
+            startService(intent)
+        }
+
         mediaPlayer?.release()
         mediaPlayer = MediaPlayer().apply {
             setDataSource(this@MusicService, Uri.parse(song.uri))
@@ -249,7 +375,10 @@ class MusicService : Service(), AudioManager.OnAudioFocusChangeListener {
             }
             setOnCompletionListener { 
                 onSongCompleted?.invoke()
-                updateNotification(song, false)
+            }
+            setOnErrorListener { _, _, _ ->
+                onSongCompleted?.invoke()
+                true
             }
             prepareAsync()
         }
@@ -283,9 +412,14 @@ class MusicService : Service(), AudioManager.OnAudioFocusChangeListener {
 
     fun seekTo(pos: Int) {
         mediaPlayer?.seekTo(pos)
+        updatePlaybackState(isPlaying())
     }
 
     fun stopForegroundService() {
+        mediaPlayer?.stop()
+        mediaPlayer?.release()
+        mediaPlayer = null
+        mediaSession?.isActive = false
         stopForeground(true)
         stopSelf()
     }
@@ -295,10 +429,23 @@ class MusicService : Service(), AudioManager.OnAudioFocusChangeListener {
     fun getDuration(): Int = mediaPlayer?.duration ?: 0
     fun getAudioSessionId(): Int = mediaPlayer?.audioSessionId ?: 0
 
-    override fun onBind(intent: Intent?): IBinder = binder
+    override fun onBind(intent: Intent?): IBinder? {
+        return if (intent?.action == "android.media.browse.MediaBrowserService") {
+            super.onBind(intent)
+        } else {
+            binder
+        }
+    }
     
     inner class MusicBinder : Binder() {
         fun getService() = this@MusicService
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if (!isPlaying()) {
+            stopForegroundService()
+        }
     }
 
     override fun onDestroy() {

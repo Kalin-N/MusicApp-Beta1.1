@@ -1,4 +1,4 @@
-# Muzika App - Beta v1.1
+# Music++ VERY SIGMA - Beta v1.1
 
 A modern, simple, and elegant music player built with Jetpack Compose.
 

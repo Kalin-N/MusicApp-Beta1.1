@@ -1,5 +1,5 @@
 [versions]
-agp = "8.7.3"
+agp = "8.13.2"
 coreKtx = "1.15.0"
 junit = "4.13.2"
 junitVersion = "1.2.1"
@@ -14,6 +14,7 @@ activityCompose = "1.9.3"
 room = "2.6.1"
 media = "1.7.0"
 acrcloud = "1.0.0"
+coil = "2.7.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -38,6 +39,7 @@ androidx-room-runtime = { group = "androidx.room", name = "room-runtime", versio
 androidx-room-ktx = { group = "androidx.room", name = "room-ktx", version.ref = "room" }
 androidx-room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
 androidx-media = { group = "androidx.media", name = "media", version.ref = "media" }
+coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coil" }
 acrcloud-sdk = { group = "com.acrcloud", name = "acrcloud-android-sdk", version.ref = "acrcloud" }
 
 [plugins]
