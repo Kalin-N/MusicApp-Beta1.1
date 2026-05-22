@@ -16,33 +16,39 @@ import androidx.compose.material.icons.filled.LibraryMusic
  */
 object AppDesign {
     // ОСНОВНИ ЦВЕТОВЕ
-    var primaryColor by mutableStateOf(Color(0xFF228B22)) // Твоето JungleGreen
-    var secondaryColor by mutableStateOf(Color(0xFF1E1E1E)) // Сиво за карти и ленти
-    var accentColor by mutableStateOf(Color(0xFF228B22)) // Акцент (бутони, слайдери)
+    var primaryColor by mutableStateOf(Color(0xFF406A3A)) // Flat Dark Green
+    var secondaryColor by mutableStateOf(Color(0xFF1B2E1A)) // Lighter Hunter Green for surfaces
+    var accentColor by mutableStateOf(Color(0xFFA28D33)) // Luxor Gold (replacing pink highlights)
     
     // ФОНОВЕ (Library, Folders, Settings)
-    var backgroundColor by mutableStateOf(Color(0xFF000000))
-    var libraryBackgroundColor by mutableStateOf(Color(0xFF000000))
-    var foldersBackgroundColor by mutableStateOf(Color(0xFF000000))
-    var settingsBackgroundColor by mutableStateOf(Color(0xFF000000))
+    var backgroundColor by mutableStateOf(Color(0xFF132212)) // Hunter Green (Xona)
+    var libraryBackgroundColor by mutableStateOf(Color(0xFF132212))
+    var foldersBackgroundColor by mutableStateOf(Color(0xFF132212))
+    var settingsBackgroundColor by mutableStateOf(Color(0xFF132212))
     
     // ЛОГО И ИКОНИ
     var mainLogoIcon by mutableStateOf(Icons.Default.LibraryMusic)
-    var folderIconColor by mutableStateOf(Color(0xFFFFC107)) // Жълто за папките
+    var iconColor by mutableStateOf(Color(0xFFB1A658)) // Husk color for Library icons
+    var folderIconColor by mutableStateOf(Color(0xFFB1A658)) // Husk color for folders
     
     // ТЕКСТ
     var textColorPrimary by mutableStateOf(Color.White)
     var textColorSecondary by mutableStateOf(Color.Gray)
 
     /**
-     * Примерна функция за бърза смяна на темата
+     * Превключва темата обратно към Default
      */
     fun applyMidnightTheme() {
-        primaryColor = Color(0xFF1E88E5) // Синьо
-        accentColor = Color(0xFF1E88E5)
-        libraryBackgroundColor = Color(0xFF0D1117)
-        foldersBackgroundColor = Color(0xFF0D1117)
-        settingsBackgroundColor = Color(0xFF0D1117)
+        primaryColor = Color(0xFF406A3A) // Flat Dark Green
+        accentColor = Color(0xFFA28D33) // Luxor Gold
+        backgroundColor = Color(0xFF132212) // Hunter Green
+        libraryBackgroundColor = Color(0xFF132212)
+        foldersBackgroundColor = Color(0xFF132212)
+        settingsBackgroundColor = Color(0xFF132212)
+        secondaryColor = Color(0xFF1B2E1A)
+        iconColor = Color(0xFFB1A658)
+        folderIconColor = Color(0xFFB1A658)
+        textColorPrimary = Color.White
     }
 
     fun getSurfaceColor(isDark: Boolean): Color {
@@ -54,6 +60,6 @@ object AppDesign {
     }
 
     fun getTextColor(isDark: Boolean): Color {
-        return if (isDark) Color.White else Color.Black
+        return if (isDark) textColorPrimary else Color.Black
     }
 }

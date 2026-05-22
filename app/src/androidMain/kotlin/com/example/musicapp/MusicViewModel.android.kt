@@ -9,6 +9,7 @@ import android.content.ServiceConnection
 import android.media.MediaMetadataRetriever
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
+import android.media.audiofx.Visualizer
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
@@ -44,6 +45,8 @@ actual class MusicViewModel(private val app: Application) : AndroidViewModel(app
     
     override fun onCleared() {
         super.onCleared()
+        visualizer?.release()
+        visualizer = null
         if (isBound) {
             app.unbindService(serviceConnection)
             isBound = false
@@ -57,11 +60,15 @@ actual class MusicViewModel(private val app: Application) : AndroidViewModel(app
     
     actual val currentUserEmail: MutableState<String?> = mutableStateOf(prefs.getString("last_user_email", null))
     actual val currentUserName: MutableState<String?> = mutableStateOf(prefs.getString("last_user_name", null))
+    actual val currentUserJoinedDate: MutableState<String?> = mutableStateOf(prefs.getString("user_joined_${currentUserEmail.value}", null))
     actual val isLoginVisible: MutableState<Boolean> = mutableStateOf(currentUserEmail.value == null)
 
     actual val currentLibraryView: MutableState<String> = mutableStateOf("CATEGORIES")
     actual val currentFolderView: MutableState<String> = mutableStateOf("LIST")
-    actual val isNowPlayingFull: MutableState<Boolean> = mutableStateOf(false)
+    actual val selectedTab: MutableState<Int> = mutableIntStateOf(0)
+    actual val scrollToSongId: MutableState<Long?> = mutableStateOf(null)
+    actual val volume: MutableState<Float> = mutableFloatStateOf(prefs.getFloat("player_volume", 1f))
+    actual val isNowPlayingFull: MutableState<Boolean> = mutableStateOf(value = false)
     actual val currentSong: MutableState<Song?> = mutableStateOf(null)
     actual val isPlaying: MutableState<Boolean> = mutableStateOf(false)
     actual val playerPosition: MutableState<Float> = mutableFloatStateOf(0f)
@@ -85,10 +92,12 @@ actual class MusicViewModel(private val app: Application) : AndroidViewModel(app
 
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
+    private var visualizer: Visualizer? = null
     actual val isEqualizerEnabled: MutableState<Boolean> = mutableStateOf(prefs.getBoolean("eq_enabled", false))
     actual val bassBoostLevel: MutableState<Int> = mutableIntStateOf(prefs.getInt("bass_boost", 0))
     actual val selectedPreset: MutableState<String> = mutableStateOf(prefs.getString("eq_preset", "Normal") ?: "Normal")
     actual val isEqDialogVisible: MutableState<Boolean> = mutableStateOf(false)
+    actual val isHistoryVisible: MutableState<Boolean> = mutableStateOf(false)
 
     actual val selectedGenreFilter: MutableState<String?> = mutableStateOf(null)
     actual val isFilterDialogVisible: MutableState<Boolean> = mutableStateOf(false)
@@ -112,15 +121,29 @@ actual class MusicViewModel(private val app: Application) : AndroidViewModel(app
     actual val darkMode: MutableState<Boolean> = mutableStateOf(prefs.getBoolean("dark_mode", true))
     actual val filterShortTracks: MutableState<Boolean> = mutableStateOf(prefs.getBoolean("filter_short_tracks", false))
     actual val filterNoMetadata: MutableState<Boolean> = mutableStateOf(prefs.getBoolean("filter_no_metadata", false))
+    actual val ignoreAudioFocusLoss: MutableState<Boolean> = mutableStateOf(prefs.getBoolean("ignore_audio_focus_loss", false))
+    actual val randomPreviousOnShuffle: MutableState<Boolean> = mutableStateOf(prefs.getBoolean("random_previous_on_shuffle", false))
+    actual val isCookingModeActive: MutableState<Boolean> = mutableStateOf(prefs.getBoolean("cooking_mode", false))
+    actual val isGymModeActive: MutableState<Boolean> = mutableStateOf(prefs.getBoolean("gym_mode", false))
+    actual val isSleepModeActive: MutableState<Boolean> = mutableStateOf(prefs.getBoolean("sleep_mode", false))
+    actual val isFocusModeActive: MutableState<Boolean> = mutableStateOf(prefs.getBoolean("focus_mode", false))
+    actual val modesOrder: SnapshotStateList<String> = mutableStateListOf()
 
-    actual val currentSortOrder: MutableState<String> = mutableStateOf(prefs.getString("sort_order", "Title") ?: "Title")
+    actual val currentSortOrder: MutableState<String> = mutableStateOf(prefs.getString("sort_order", "Name A-Z") ?: "Name A-Z")
     actual val isSortDialogVisible: MutableState<Boolean> = mutableStateOf(false)
     actual val artistSortOrder: MutableState<String> = mutableStateOf(prefs.getString("artist_sort_order", "Name") ?: "Name")
     actual val isArtistSortDialogVisible: MutableState<Boolean> = mutableStateOf(false)
+    actual val albumSortOrder: MutableState<String> = mutableStateOf(prefs.getString("album_sort_order", "Name") ?: "Name")
+    actual val isAlbumSortDialogVisible: MutableState<Boolean> = mutableStateOf(false)
 
     actual val isShareDialogVisible: MutableState<Boolean> = mutableStateOf(false)
     actual val isReviewDialogVisible: MutableState<Boolean> = mutableStateOf(false)
+    actual val isFolderMenuVisible: MutableState<Boolean> = mutableStateOf(false)
+    actual val folderToManage: MutableState<Folder?> = mutableStateOf(null)
+    actual val songToAddToPlaylist: MutableState<Song?> = mutableStateOf(null)
+    actual val songToEdit: MutableState<Song?> = mutableStateOf(null)
     actual val potentialMusic: SnapshotStateList<Song> = mutableStateListOf()
+    val allSongsMasterList: SnapshotStateList<Song> = mutableStateListOf()
     actual val onlineSongs: SnapshotStateList<Song> = mutableStateListOf()
     actual val isOnlineSearching: MutableState<Boolean> = mutableStateOf(false)
     actual val songToShare: MutableState<Song?> = mutableStateOf(null)
@@ -135,7 +158,15 @@ actual class MusicViewModel(private val app: Application) : AndroidViewModel(app
     actual val selectedPlaylist: MutableState<Playlist?> = mutableStateOf(null)
     actual val selectedSmartPlaylist: MutableState<Playlist?> = mutableStateOf(null)
     actual val smartPlaylists: SnapshotStateList<Playlist> = mutableStateListOf()
+    actual val playbackHistory: SnapshotStateList<Song> = mutableStateListOf()
+    actual val archivedSongIds: SnapshotStateList<Long> = mutableStateListOf()
+    actual val playCounts: androidx.compose.runtime.snapshots.SnapshotStateMap<Long, Int> = androidx.compose.runtime.mutableStateMapOf()
+    actual val skipCounts: androidx.compose.runtime.snapshots.SnapshotStateMap<Long, Int> = androidx.compose.runtime.mutableStateMapOf()
     actual val isDuplicateDialogVisible: MutableState<Boolean> = mutableStateOf(false)
+    actual val isSkipDetectionDialogVisible: MutableState<Boolean> = mutableStateOf(false)
+    actual val songToReviewForDeletion: MutableState<Song?> = mutableStateOf(null)
+    actual val visualizerData: SnapshotStateList<Float> = mutableStateListOf<Float>().apply { repeat(45) { add(0.1f) } }
+    actual val visualizerStyle: MutableState<String> = mutableStateOf(prefs.getString("visualizer_style", "Classic") ?: "Classic")
     actual val duplicateGroups: SnapshotStateList<List<Song>> = mutableStateListOf()
     actual val eqPresets: SnapshotStateList<String> = mutableStateListOf()
 
@@ -149,7 +180,14 @@ actual class MusicViewModel(private val app: Application) : AndroidViewModel(app
             isBound = true
             musicService?.onStateChanged = { playing ->
                 isPlaying.value = playing
-                if (playing) startProgressUpdates()
+                if (playing) {
+                    startProgressUpdates()
+                } else {
+                    // Reset visualizer to flatline when paused
+                    for (i in visualizerData.indices) {
+                        visualizerData[i] = 0.1f
+                    }
+                }
                 musicService?.updateMetadata(currentSong.value, playing)
             }
             musicService?.onSongCompleted = { nextSong() }
@@ -171,6 +209,9 @@ actual class MusicViewModel(private val app: Application) : AndroidViewModel(app
 
     init {
         loadCategoryOrder()
+        loadModesOrder()
+        loadPlayCounts()
+        loadArchivedSongs()
         checkOnlineCategory()
         if (folders.isEmpty()) folders.add(Folder("My Music", emptyList(), "My Music"))
         loadUserFavorites()
@@ -188,6 +229,10 @@ actual class MusicViewModel(private val app: Application) : AndroidViewModel(app
         }
         val appLocale: LocaleListCompat = LocaleListCompat.forLanguageTags(code)
         AppCompatDelegate.setApplicationLocales(appLocale)
+
+        if (autoScan.value) {
+            scanForMusic()
+        }
     }
 
     private fun loadSongsFromCache() {
@@ -223,17 +268,52 @@ actual class MusicViewModel(private val app: Application) : AndroidViewModel(app
         scanForMusic()
     }
 
+    private fun loadArchivedSongs() {
+        val set = prefs.getStringSet("archived_songs", emptySet()) ?: emptySet()
+        archivedSongIds.clear()
+        archivedSongIds.addAll(set.map { it.toLong() })
+    }
+
+    private fun saveArchivedSongs() {
+        prefs.edit().putStringSet("archived_songs", archivedSongIds.map { it.toString() }.toSet()).apply()
+    }
+
+    actual fun archiveSong(song: Song) {
+        if (!archivedSongIds.contains(song.id)) {
+            archivedSongIds.add(song.id)
+            saveArchivedSongs()
+            // Reset skip count when archiving
+            skipCounts[song.id] = 0
+            savePlayCounts()
+            
+            scanForMusic() // This will filter out the archived song
+        }
+    }
+
+    actual fun unarchiveSong(song: Song) {
+        if (archivedSongIds.contains(song.id)) {
+            archivedSongIds.remove(song.id)
+            saveArchivedSongs()
+            scanForMusic() // This will bring the song back
+        }
+    }
+
     private fun updateMusicCollections(result: List<Song>) {
-        applySort(result)
+        val nonArchived = result.filter { !archivedSongIds.contains(it.id) }
+        applySort(nonArchived)
         folders.clear()
         val folderOverrides = prefs.getStringSet("folder_name_overrides", emptySet())?.associate { val parts = it.split("::"); parts[0] to parts.getOrNull(1) } ?: emptyMap()
-        result.groupBy { try { if (it.path.isNotEmpty()) File(it.path).parentFile?.name else { val uri = Uri.parse(it.uri); uri.lastPathSegment?.substringBeforeLast("/") ?: it.album } } catch (e: Exception) { null } ?: "Music" }.forEach { (n, s) -> val displayName = folderOverrides[n] ?: n; folders.add(Folder(displayName, s, n)) }
+        nonArchived.groupBy { try { if (it.path.isNotEmpty()) File(it.path).parentFile?.name else { val uri = Uri.parse(it.uri); uri.lastPathSegment?.substringBeforeLast("/") ?: it.album } } catch (e: Exception) { null } ?: "Music" }.forEach { (n, s) -> val displayName = folderOverrides[n] ?: n; folders.add(Folder(displayName, s, n)) }
         if (folders.isEmpty()) folders.add(Folder("My Music", emptyList(), "My Music"))
         artists.clear()
         val artistToSongs = mutableMapOf<String, MutableList<Song>>()
         val nameNormToDisplay = mutableMapOf<String, String>()
-        result.forEach { song ->
-            val individualArtists = song.artist.split(Regex("[,;&]|\\sfeat\\.\\s|\\sft\\.\\s", RegexOption.IGNORE_CASE)).map { it.trim() }.filter { it.isNotEmpty() && it.lowercase() != "various artists" }
+        nonArchived.forEach { song ->
+            val individualArtists = song.artist.split(Regex("[,;&]|\\sfeat\\.\\s|\\sft\\.\\s", RegexOption.IGNORE_CASE))
+                .asSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && (it.lowercase() != "various artists") }
+                .toList()
             individualArtists.forEach { name ->
                 val norm = name.lowercase(); artistToSongs.getOrPut(norm) { mutableListOf() }.add(song)
                 val currentBest = nameNormToDisplay[norm]
@@ -241,15 +321,17 @@ actual class MusicViewModel(private val app: Application) : AndroidViewModel(app
             }
         }
         val artistGroups = artistToSongs.map { (norm, songs) -> val custom = prefs.getString("artist_art_$norm", null); Artist(nameNormToDisplay[norm] ?: norm, songs.distinctBy { it.id }, custom) }
-        artists.addAll(if (artistSortOrder.value == "Most Songs") artistGroups.sortedByDescending { it.songs.size } else artistGroups.sortedBy { it.name.lowercase() })
-        albums.clear(); result.groupBy { it.album }.forEach { (n, s) -> albums.add(Album(n, s.firstOrNull()?.artist ?: "Unknown", s)) }
+        artists.addAll(artistGroups)
+        applyArtistSort()
+        albums.clear(); nonArchived.groupBy { it.album }.forEach { (n, s) -> albums.add(Album(n, s.firstOrNull()?.artist ?: "Unknown", s)) }
+        applyAlbumSort()
         genres.clear()
         val targetGenreNames = listOf("Rap", "Pop", "Rock", "Jazz", "Classical", "Electronic", "Hip Hop", "Phonk", "Lo-fi")
-        val groupedGenres = result.groupBy { song -> val songGenre = song.genre.lowercase().replace("-", " ").trim(); targetGenreNames.find { target -> val normalizedTarget = target.lowercase(); songGenre == normalizedTarget || (normalizedTarget.length > 3 && songGenre.contains(normalizedTarget)) } ?: "Other" }
+        val groupedGenres = nonArchived.groupBy { song -> val songGenre = song.genre.lowercase().replace("-", " ").trim(); targetGenreNames.find { target -> val normalizedTarget = target.lowercase(); songGenre == normalizedTarget || (normalizedTarget.length > 3 && songGenre.contains(normalizedTarget)) } ?: "Other" }
         targetGenreNames.forEach { name -> val normalizedName = name.lowercase(); val songs = groupedGenres[name] ?: groupedGenres.entries.find { it.key.lowercase() == normalizedName }?.value; if (songs != null) genres.add(Genre(name, songs)) }
-        val otherSongs = result.filter { song -> val songGenre = song.genre.lowercase().replace("-", " ").trim(); targetGenreNames.none { target -> val normalizedTarget = target.lowercase(); songGenre == normalizedTarget || (normalizedTarget.length > 3 && songGenre.contains(normalizedTarget)) } }
+        val otherSongs = nonArchived.filter { song -> val songGenre = song.genre.lowercase().replace("-", " ").trim(); targetGenreNames.none { target -> val normalizedTarget = target.lowercase(); songGenre == normalizedTarget || (normalizedTarget.length > 3 && songGenre.contains(normalizedTarget)) } }
         if (otherSongs.isNotEmpty()) genres.add(Genre("Other", otherSongs))
-        loadUserFavorites(); loadUserPlaylists(); generateSmartPlaylists(result)
+        loadUserFavorites(); loadUserPlaylists(); generateSmartPlaylists(nonArchived)
         selectedFolder.value?.let { current -> folders.find { it.name == current.name }?.let { selectedFolder.value = it } }
         selectedArtist.value?.let { current -> artists.find { it.name == current.name }?.let { selectedArtist.value = it } }
         selectedAlbum.value?.let { current -> albums.find { it.name == current.name }?.let { selectedAlbum.value = it } }
@@ -257,14 +339,50 @@ actual class MusicViewModel(private val app: Application) : AndroidViewModel(app
         selectedPlaylist.value?.let { current -> playlists.find { it.id == current.id }?.let { selectedPlaylist.value = it } }
         if (currentSong.value == null || !isPlaying.value) {
             val lastId = prefs.getLong("last_song_id", -1)
-            if (lastId != -1L) {
-                val lastSong = result.find { it.id == lastId }
-                if (lastSong != null) {
-                    currentSong.value = lastSong; playingSource.value = prefs.getString("last_source", null); playingFolderName.value = prefs.getString("last_folder", null); originalQueue = result.toList(); updateQueue(); playerDuration.value = lastSong.duration.toFloat()
-                    if (currentSong.value?.id != lastSong.id) playerPosition.value = prefs.getFloat("last_pos", 0f)
-                    fetchLyrics(lastSong)
+                if (lastId != -1L) {
+                    val lastSong = result.find { it.id == lastId }
+                    if (lastSong != null) {
+                        val lastSource = prefs.getString("last_source", null)
+                        val lastFolder = prefs.getString("last_folder", null)
+                        
+                        currentSong.value = lastSong
+                        playingSource.value = lastSource
+                        playingFolderName.value = lastFolder
+                        
+                        // FIX: Restore the correct queue based on source/folder
+                        var restoredQueue = result.toList()
+                        if (lastFolder != null) {
+                            val folder = folders.find { it.originalPath == lastFolder || it.name == lastFolder }
+                            if (folder != null) restoredQueue = folder.songs
+                        } else if (lastSource != null) {
+                            when (lastSource) {
+                                Res.favorites -> restoredQueue = favoriteSongs.toList()
+                                else -> {
+                                    val artist = artists.find { it.name == lastSource }
+                                    if (artist != null) restoredQueue = artist.songs
+                                    else {
+                                        val album = albums.find { it.name == lastSource }
+                                        if (album != null) restoredQueue = album.songs
+                                        else {
+                                            val playlist = playlists.find { it.name == lastSource }
+                                            if (playlist != null) restoredQueue = playlist.songs
+                                            else {
+                                                val smart = smartPlaylists.find { it.name == lastSource }
+                                                if (smart != null) restoredQueue = smart.songs
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        
+                        originalQueue = restoredQueue
+                        updateQueue()
+                        playerDuration.value = lastSong.duration.toFloat()
+                        if (currentSong.value?.id == lastSong.id) playerPosition.value = prefs.getFloat("last_pos", 0f)
+                        fetchLyrics(lastSong)
+                    }
                 }
-            }
         }
     }
 
@@ -299,13 +417,33 @@ actual class MusicViewModel(private val app: Application) : AndroidViewModel(app
     }
 
     private fun loadCategoryOrder() {
-        val default = "All Songs,Artists,Albums,Genres,Favorites,Playlists,Smart Playlists"
+        val default = "All Songs,Artists,Albums,Genres,Favorites,Playlists,Smart Playlists,Modes,Archived"
         val saved = prefs.getString("category_order", default) ?: default
         categoryOrder.clear(); val list = saved.split(",").toMutableList()
         if (!list.contains("Smart Playlists")) list.add("Smart Playlists")
+        if (!list.contains("Modes")) list.add("Modes")
+        if (!list.contains("Archived")) list.add("Archived")
         if (!list.contains("Genres")) { val idx = list.indexOf("Albums"); if (idx != -1) list.add(idx + 1, "Genres") else list.add("Genres") }
         prefs.edit().putString("category_order", list.joinToString(",")).apply()
         categoryOrder.addAll(list)
+    }
+
+    private fun loadModesOrder() {
+        val default = "Cooking,Gym,Sleep,Focus"
+        val saved = prefs.getString("modes_order", default) ?: default
+        modesOrder.clear()
+        modesOrder.addAll(saved.split(","))
+    }
+
+    private fun saveModesOrder() = prefs.edit().putString("modes_order", modesOrder.joinToString(",")).apply()
+
+    actual fun swapModes(i: Int, j: Int) {
+        if (i in modesOrder.indices && j in modesOrder.indices) {
+            val temp = modesOrder[i]
+            modesOrder[i] = modesOrder[j]
+            modesOrder[j] = temp
+            saveModesOrder()
+        }
     }
 
     private fun saveCategoryOrder() = prefs.edit().putString("category_order", categoryOrder.joinToString(",")).apply()
@@ -320,20 +458,40 @@ actual class MusicViewModel(private val app: Application) : AndroidViewModel(app
         val e = email.trim().lowercase(); val n = name.trim()
         if (e.isNotEmpty() && pass.isNotEmpty() && n.isNotEmpty()) {
             if (prefs.contains("user_pass_$e")) { Toast.makeText(app, "User already exists!", Toast.LENGTH_SHORT).show(); return }
-            val allPrefs = prefs.all; for (key in allPrefs.keys) { if (key.startsWith("user_name_") && allPrefs[key] == n) { Toast.makeText(app, "Name '$n' is already taken!", Toast.LENGTH_SHORT).show(); return } }
-            prefs.edit().putString("user_pass_$e", pass).apply(); prefs.edit().putString("user_name_$e", n).apply(); login(e, pass)
+            val now = java.text.SimpleDateFormat("MMM dd, yyyy", java.util.Locale.getDefault()).format(java.util.Date())
+            prefs.edit().putString("user_pass_$e", pass).apply()
+            prefs.edit().putString("user_name_$e", n).apply()
+            prefs.edit().putString("user_joined_$e", now).apply()
+            login(e, pass)
         }
     }
 
     actual fun login(email: String, pass: String) {
         val e = email.trim().lowercase(); val storedPass = prefs.getString("user_pass_$e", null)
         if (storedPass == pass) {
-            val name = prefs.getString("user_name_$e", "User") ?: "User"; currentUserEmail.value = e; currentUserName.value = name
-            prefs.edit().putString("last_user_email", e).apply(); prefs.edit().putString("last_user_name", name).apply(); isLoginVisible.value = false; loadUserFavorites(); loadUserPlaylists(); Toast.makeText(app, "Welcome, $name!", Toast.LENGTH_SHORT).show()
+            val name = prefs.getString("user_name_$e", "User") ?: "User"
+            val joined = prefs.getString("user_joined_$e", "Recently")
+            currentUserEmail.value = e
+            currentUserName.value = name
+            currentUserJoinedDate.value = joined
+            prefs.edit().putString("last_user_email", e).apply()
+            prefs.edit().putString("last_user_name", name).apply()
+            isLoginVisible.value = false
+            loadUserFavorites(); loadUserPlaylists()
+            Toast.makeText(app, "Welcome, $name!", Toast.LENGTH_SHORT).show()
         } else Toast.makeText(app, "Invalid email or password", Toast.LENGTH_SHORT).show()
     }
 
-    actual fun logout() { currentUserEmail.value = null; currentUserName.value = null; prefs.edit().remove("last_user_email").apply(); prefs.edit().remove("last_user_name").apply(); isLoginVisible.value = true; favoriteSongs.clear(); playlists.clear() }
+    actual fun logout() { 
+        currentUserEmail.value = null
+        currentUserName.value = null
+        currentUserJoinedDate.value = null
+        prefs.edit().remove("last_user_email").apply()
+        prefs.edit().remove("last_user_name").apply()
+        isLoginVisible.value = true
+        favoriteSongs.clear()
+        playlists.clear() 
+    }
 
     private fun loadUserFavorites() { val user = currentUserEmail.value ?: return; val favIds = prefs.getStringSet("favs_$user", emptySet()) ?: emptySet(); favoriteSongs.clear(); favoriteSongs.addAll(filteredSongs.filter { favIds.contains(it.id.toString()) }) }
     private fun saveUserFavorites() { val user = currentUserEmail.value ?: return; val favIds = favoriteSongs.map { it.id.toString() }.toSet(); prefs.edit().putStringSet("favs_$user", favIds).apply() }
@@ -356,11 +514,14 @@ actual class MusicViewModel(private val app: Application) : AndroidViewModel(app
     actual fun removeAlbumFromPlaylist(album: Album, playlist: Playlist) { val idx = playlists.indexOfFirst { it.id == playlist.id }; if (idx != -1) { val albumIds = album.songs.map { it.id }.toSet(); playlists[idx] = playlists[idx].copy(songs = playlists[idx].songs.filter { it.id !in albumIds }); saveUserPlaylists(); if (selectedPlaylist.value?.id == playlist.id) selectedPlaylist.value = playlists[idx]; Toast.makeText(app, "Removed ${album.name} songs from ${playlist.name}", Toast.LENGTH_SHORT).show() } }
     actual fun removeGenreFromPlaylist(genre: Genre, playlist: Playlist) { val idx = playlists.indexOfFirst { it.id == playlist.id }; if (idx != -1) { val genreIds = genre.songs.map { it.id }.toSet(); playlists[idx] = playlists[idx].copy(songs = playlists[idx].songs.filter { it.id !in genreIds }); saveUserPlaylists(); if (selectedPlaylist.value?.id == playlist.id) selectedPlaylist.value = playlists[idx]; Toast.makeText(app, "Removed ${genre.name} songs from ${playlist.name}", Toast.LENGTH_SHORT).show() } }
 
-    actual fun setSortOrder(order: String) { currentSortOrder.value = order; prefs.edit().putString("sort_order", order).apply(); val sorted = when(order) { "Title" -> filteredSongs.sortedBy { it.title }; "Artist" -> filteredSongs.sortedBy { it.artist }; "Genre" -> filteredSongs.sortedBy { it.genre }; "Date Added" -> filteredSongs.sortedByDescending { it.dateAdded }; "Duration" -> filteredSongs.sortedBy { it.duration }; else -> filteredSongs.sortedBy { it.title } }; filteredSongs.clear(); filteredSongs.addAll(sorted) }
-    private fun applySort(songs: List<Song>) { val sorted = when(currentSortOrder.value) { "Title" -> songs.sortedBy { it.title }; "Artist" -> songs.sortedBy { it.artist }; "Genre" -> songs.sortedBy { it.genre }; "Date Added" -> songs.sortedByDescending { it.dateAdded }; "Duration" -> songs.sortedBy { it.duration }; else -> songs.sortedBy { it.title } }; filteredSongs.clear(); filteredSongs.addAll(sorted) }
+    actual fun setSortOrder(order: String) { currentSortOrder.value = order; prefs.edit().putString("sort_order", order).apply(); val sorted = when(order) { "Name A-Z" -> filteredSongs.sortedBy { it.title }; "By Artist" -> filteredSongs.sortedBy { it.artist }; "Recently Added" -> filteredSongs.sortedByDescending { it.dateAdded }; else -> filteredSongs.sortedBy { it.title } }; filteredSongs.clear(); filteredSongs.addAll(sorted) }
+    private fun applySort(songs: List<Song>) { val sorted = when(currentSortOrder.value) { "Name A-Z" -> songs.sortedBy { it.title }; "By Artist" -> songs.sortedBy { it.artist }; "Recently Added" -> songs.sortedByDescending { it.dateAdded }; else -> songs.sortedBy { it.title } }; filteredSongs.clear(); filteredSongs.addAll(sorted) }
 
     actual fun setArtistSortOrder(order: String) { artistSortOrder.value = order; prefs.edit().putString("artist_sort_order", order).apply(); applyArtistSort() }
-    private fun applyArtistSort() { val sorted = when(artistSortOrder.value) { "Most Songs" -> artists.sortedByDescending { it.songs.size }; else -> artists.sortedBy { it.name } }; artists.clear(); artists.addAll(sorted) }
+    private fun applyArtistSort() { val sorted = when(artistSortOrder.value) { "Most Songs" -> artists.sortedByDescending { it.songs.size }; else -> artists.sortedBy { it.name.lowercase() } }; artists.clear(); artists.addAll(sorted) }
+
+    actual fun setAlbumSortOrder(order: String) { albumSortOrder.value = order; prefs.edit().putString("album_sort_order", order).apply(); applyAlbumSort() }
+    private fun applyAlbumSort() { val sorted = when(albumSortOrder.value) { "Artist" -> albums.sortedBy { it.artist.lowercase() }; else -> albums.sortedBy { it.name.lowercase() } }; albums.clear(); albums.addAll(sorted) }
 
     actual fun findDuplicates() { val groups = filteredSongs.groupBy { "${it.title.lowercase().trim()}|${it.artist.lowercase().trim()}|${it.duration / 2000}" }.values.filter { it.size > 1 }; duplicateGroups.clear(); duplicateGroups.addAll(groups); if (duplicateGroups.isNotEmpty()) isDuplicateDialogVisible.value = true }
 
@@ -378,12 +539,44 @@ actual class MusicViewModel(private val app: Application) : AndroidViewModel(app
                 prefs.getStringSet("manual_songs", emptySet())?.forEach { uriStr -> if (songs.none { it.uri == uriStr }) { try { val uri = Uri.parse(uriStr); val retriever = MediaMetadataRetriever(); retriever.setDataSource(app, uri); val t = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE) ?: uri.lastPathSegment ?: "Manual File"; val a = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST) ?: "Unknown Artist"; val g = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE) ?: "Unknown"; val d = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLong() ?: 0L; val isV = app.contentResolver.getType(uri)?.startsWith("video") == true; retriever.release(); songs.add(Song(uriStr.hashCode().toLong(), t, a, if (isV) "Videos" else "Manual", g, d, "", uriStr, isV, System.currentTimeMillis())) } catch (e: Exception) {} } }
                 val overrides = prefs.getStringSet("meta_overrides", emptySet()) ?: emptySet(); val deletedIds = prefs.getStringSet("deleted_songs", emptySet()) ?: emptySet(); val overrideMap = overrides.associate { val parts = it.split("::"); parts[0] to Triple(parts.getOrNull(1), parts.getOrNull(2), parts.getOrNull(3)) }
                 var finalSongs = songs.filter { !deletedIds.contains(it.id.toString()) }.map { song -> overrideMap[song.id.toString()]?.let { (t, a, art) -> song.copy(title = t ?: song.title, artist = a ?: song.artist, customArt = if (art.isNullOrEmpty()) null else art) } ?: song }
-                val suspicious = finalSongs.filter { val isShort = it.duration < 60000; val hasNoMeta = it.title.lowercase() == "unknown" || it.title.contains("audiotrack", true) || it.artist.lowercase() == "unknown"; (isShort || hasNoMeta) && !prefs.getStringSet("reviewed_songs", emptySet())!!.contains(it.id.toString()) }
-                viewModelScope.launch(Dispatchers.Main) { potentialMusic.clear(); potentialMusic.addAll(suspicious); if (potentialMusic.isNotEmpty()) isReviewDialogVisible.value = true }
-                if (filterShortTracks.value) finalSongs = finalSongs.filter { it.duration >= 30000 }
-                if (filterNoMetadata.value) finalSongs = finalSongs.filter { it.title.lowercase() != "unknown" && it.artist.lowercase() != "unknown" && it.title.isNotBlank() && !it.title.contains("audiotrack", true) }
+                
+                // Smart Filter Detection (Merged Metadata & Short Tracks)
+                val reviewed = prefs.getStringSet("reviewed_songs", emptySet()) ?: emptySet()
+                val suspicious = finalSongs.filter { song ->
+                    val isShort = song.duration < 30000 // Under 30s
+                    val hasNoMeta = song.title.lowercase() == "unknown" || 
+                                   song.title.contains("audiotrack", true) || 
+                                   song.artist.lowercase() == "unknown" ||
+                                   song.title.isBlank()
+                    
+                    (isShort || hasNoMeta) && !reviewed.contains(song.id.toString())
+                }
+                
+                viewModelScope.launch(Dispatchers.Main) { 
+                    potentialMusic.clear()
+                    potentialMusic.addAll(suspicious)
+                    if (potentialMusic.isNotEmpty()) isReviewDialogVisible.value = true 
+                }
+                
+                // If the filter is active, hide suspicious tracks until they are reviewed
+                if (filterShortTracks.value || filterNoMetadata.value) {
+                    finalSongs = finalSongs.filter { song ->
+                        val isShort = song.duration < 30000
+                        val hasNoMeta = song.title.lowercase() == "unknown" || 
+                                       song.title.contains("audiotrack", true) || 
+                                       song.artist.lowercase() == "unknown" ||
+                                       song.title.isBlank()
+                        
+                        !(isShort || hasNoMeta) || reviewed.contains(song.id.toString())
+                    }
+                }
                 finalSongs
-            }; updateMusicCollections(result); saveSongsToCache(result); findDuplicates()
+            }; 
+            allSongsMasterList.clear()
+            allSongsMasterList.addAll(result)
+            updateMusicCollections(result)
+            saveSongsToCache(result)
+            findDuplicates()
             viewModelScope.launch(Dispatchers.Main) { Toast.makeText(app, if (result.isEmpty()) "No music found on device" else "Found ${result.size} songs", Toast.LENGTH_SHORT).show() }
         }
     }
@@ -391,6 +584,63 @@ actual class MusicViewModel(private val app: Application) : AndroidViewModel(app
     actual fun addSongManually(uri: Any, context: Any) {
         val u = uri as Uri
         viewModelScope.launch { val uriStr = u.toString(); val manualSongs = prefs.getStringSet("manual_songs", emptySet())?.toMutableSet() ?: mutableSetOf(); if (manualSongs.add(uriStr)) prefs.edit().putStringSet("manual_songs", manualSongs).apply(); scanForMusic() }
+    }
+
+    actual fun navigateToPlayingSource() {
+        val folder = playingFolderName.value
+        val source = playingSource.value
+        val currentId = currentSong.value?.id
+        
+        if (folder != null) {
+            selectedTab.value = 1
+            val f = folders.find { it.originalPath == folder || it.name == folder }
+            if (f != null) {
+                selectedFolder.value = f
+                currentFolderView.value = "DETAIL"
+            }
+        } else if (source != null) {
+            selectedTab.value = 0
+            when (source) {
+                Res.all_songs -> currentLibraryView.value = "ALL SONGS"
+                Res.favorites -> currentLibraryView.value = "FAVORITES"
+                "Online Results" -> currentLibraryView.value = "ONLINE SEARCH"
+                else -> {
+                    val artist = artists.find { it.name == source }
+                    if (artist != null) {
+                        selectedArtist.value = artist
+                        currentLibraryView.value = "ARTIST SONGS"
+                    } else {
+                        val album = albums.find { it.name == source }
+                        if (album != null) {
+                            selectedAlbum.value = album
+                            currentLibraryView.value = "ALBUM SONGS"
+                        } else {
+                            val playlist = playlists.find { it.name == source }
+                            if (playlist != null) {
+                                selectedPlaylist.value = playlist
+                                currentLibraryView.value = "PLAYLIST SONGS"
+                            } else {
+                                val smart = smartPlaylists.find { it.name == source }
+                                if (smart != null) {
+                                    selectedSmartPlaylist.value = smart
+                                    currentLibraryView.value = "SMART PLAYLIST SONGS"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        
+        // Trigger scroll
+        scrollToSongId.value = currentId
+        isNowPlayingFull.value = false
+    }
+
+    actual fun setVolume(vol: Float) {
+        volume.value = vol
+        musicService?.setVolume(vol)
+        prefs.edit().putFloat("player_volume", vol).apply()
     }
 
     actual fun updateSongMetadata(song: Song, newTitle: String, newArtist: String, newArt: String?) {
@@ -418,14 +668,101 @@ actual class MusicViewModel(private val app: Application) : AndroidViewModel(app
         filteredSongs.removeIf { it.id == song.id }; favoriteSongs.removeIf { it.id == song.id }; currentQueue.removeIf { it.id == song.id }; if (shouldScan) scanForMusic()
     }
 
+    private fun loadPlayCounts() {
+        val json = prefs.getString("play_counts", null)
+        if (json != null) {
+            try {
+                val obj = JSONObject(json)
+                obj.keys().forEach { idStr -> playCounts[idStr.toLong()] = obj.getInt(idStr) }
+            } catch (e: Exception) { e.printStackTrace() }
+        }
+        
+        val skipJson = prefs.getString("skip_counts", null)
+        if (skipJson != null) {
+            try {
+                val obj = JSONObject(skipJson)
+                obj.keys().forEach { idStr -> skipCounts[idStr.toLong()] = obj.getInt(idStr) }
+            } catch (e: Exception) { e.printStackTrace() }
+        }
+    }
+
+    private fun savePlayCounts() {
+        try {
+            val obj = JSONObject()
+            playCounts.forEach { (id, count) -> obj.put(id.toString(), count) }
+            prefs.edit().putString("play_counts", obj.toString()).apply()
+            
+            val skipObj = JSONObject()
+            skipCounts.forEach { (id, count) -> skipObj.put(id.toString(), count) }
+            prefs.edit().putString("skip_counts", skipObj.toString()).apply()
+        } catch (e: Exception) { e.printStackTrace() }
+    }
+
     actual fun playSong(song: Song, source: List<Song>, sourceName: String?, folderName: String?) {
+        // Only update the source/original queue if it's actually a different list
+        // or if we are forced to (e.g. source changed).
+        val isNewSource = source.isNotEmpty() && source != originalQueue
+        
         playingSource.value = sourceName; prefs.edit().putString("last_source", sourceName).apply(); playingFolderName.value = folderName; prefs.edit().putString("last_folder", folderName).apply()
-        prefs.edit().putLong("last_song_id", song.id).apply(); prefs.edit().putFloat("last_pos", 0f).apply(); originalQueue = source; updateQueue(); currentSong.value = song; playerPosition.value = 0f; playerDuration.value = song.duration.toFloat(); fetchLyrics(song)
+        prefs.edit().putLong("last_song_id", song.id).apply(); prefs.edit().putFloat("last_pos", 0f).apply()
+        
+        // Add to history
+        playbackHistory.removeAll { it.id == song.id }
+        playbackHistory.add(0, song)
+        if (playbackHistory.size > 50) playbackHistory.removeAt(playbackHistory.size - 1)
+
+        // Increment play count
+        val currentCount = playCounts[song.id] ?: 0
+        playCounts[song.id] = currentCount + 1
+        savePlayCounts()
+
+        if (isNewSource) {
+            originalQueue = source
+            if (isShuffle.value) {
+                // Smart Shuffle: Put the clicked song first, then shuffle the rest
+                val others = source.filter { it.id != song.id }.shuffled()
+                currentQueue.clear()
+                currentQueue.add(song)
+                currentQueue.addAll(others)
+            } else {
+                currentQueue.clear()
+                currentQueue.addAll(source)
+            }
+        } else if (isShuffle.value && !currentQueue.any { it.id == song.id }) {
+             // If for some reason the song isn't in the queue, refresh it
+             updateQueue()
+        }
+        
+        currentSong.value = song; playerPosition.value = 0f; playerDuration.value = song.duration.toFloat(); fetchLyrics(song)
         if (song.isVideo) { musicService?.pauseMusic(); isPlaying.value = true } else if (song.isOnline) { viewModelScope.launch { YouTubeExtractor.init(app); val streamUrl = YouTubeExtractor.extractStreamUrl(song.uri); if (streamUrl != null) { val playableSong = song.copy(uri = streamUrl); musicService?.playMusic(playableSong); startProgressUpdates() } else Toast.makeText(app, "Failed to extract stream", Toast.LENGTH_SHORT).show() } } else { musicService?.playMusic(song); startProgressUpdates() }
     }
 
     private fun setupAudioEffects(sessionId: Int) {
-        try { equalizer?.release(); bassBoost?.release(); equalizer = Equalizer(0, sessionId).apply { enabled = isEqualizerEnabled.value; applyCurrentPreset() }; bassBoost = BassBoost(0, sessionId).apply { enabled = isEqualizerEnabled.value; setStrength(bassBoostLevel.value.toShort()) } } catch (e: Exception) { e.printStackTrace() }
+        try { 
+            equalizer?.release()
+            bassBoost?.release()
+            visualizer?.release()
+            
+            equalizer = Equalizer(0, sessionId).apply { enabled = isEqualizerEnabled.value; applyCurrentPreset() }
+            bassBoost = BassBoost(0, sessionId).apply { enabled = isEqualizerEnabled.value; setStrength(bassBoostLevel.value.toShort()) }
+            
+            visualizer = Visualizer(sessionId).apply {
+                captureSize = Visualizer.getCaptureSizeRange()[1]
+                setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
+                    override fun onWaveFormDataCapture(v: Visualizer?, waveform: ByteArray?, samplingRate: Int) {
+                        if (waveform != null && isPlaying.value) {
+                            for (i in 0 until visualizerData.size) {
+                                val index = (i * waveform.size / visualizerData.size).coerceIn(0, waveform.size - 1)
+                                val magnitude = kotlin.math.abs(waveform[index].toInt() - 128).toFloat() / 128f
+                                visualizerData[i] = 0.1f + magnitude * 0.9f
+                            }
+                        }
+                    }
+                    override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, samplingRate: Int) {}
+                }, Visualizer.getMaxCaptureRate() / 2, true, false)
+                enabled = true
+            }
+        } catch (e: Exception) { e.printStackTrace() }
     }
 
     actual fun toggleEqualizer(enabled: Boolean) { isEqualizerEnabled.value = enabled; equalizer?.enabled = enabled; bassBoost?.enabled = enabled; prefs.edit().putBoolean("eq_enabled", enabled).apply() }
@@ -446,20 +783,220 @@ actual class MusicViewModel(private val app: Application) : AndroidViewModel(app
         return eqPresets
     }
 
-    actual fun togglePlayPause() { if (currentSong.value?.isVideo == true) { isPlaying.value = !isPlaying.value; return }; musicService?.togglePlayPause() }
+    actual fun togglePlayPause() { 
+        if (currentSong.value?.isVideo == true) { 
+            isPlaying.value = !isPlaying.value
+            return 
+        }
+        
+        val service = musicService ?: return
+        if (currentSong.value != null && !service.isPlaying() && service.getCurrentPosition() == 0) {
+            // Case where song is loaded in UI but not in ExoPlayer (e.g. after restart)
+            playSong(currentSong.value!!, originalQueue, playingSource.value, playingFolderName.value)
+        } else {
+            service.togglePlayPause()
+        }
+    }
     actual fun seekTo(pos: Float) { if (currentSong.value?.isVideo == false) musicService?.seekTo(pos.toInt()); playerPosition.value = pos }
-    fun stopPlayback() { musicService?.pauseMusic(); isPlaying.value = false; playerPosition.value = 0f }
-    actual fun nextSong() { val cur = currentSong.value ?: return; if (currentQueue.isEmpty()) { originalQueue = filteredSongs.toList(); updateQueue() }; if (repeatMode.value == "ONE") { playSong(cur, originalQueue); return }; val idx = currentQueue.indexOfFirst { it.id == cur.id }; if (currentQueue.isNotEmpty()) { val nextIdx = idx + 1; if (nextIdx < currentQueue.size) playSong(currentQueue[nextIdx], originalQueue) else { if (repeatMode.value == "ALL") playSong(currentQueue[0], originalQueue) else stopPlayback() } } }
+    fun stopPlayback() { 
+        musicService?.pauseMusic()
+        isPlaying.value = false
+        playerPosition.value = 0f 
+        // Clear visualizer
+        for (i in visualizerData.indices) {
+            visualizerData[i] = 0.1f
+        }
+    }
+    actual fun nextSong() { 
+        val cur = currentSong.value ?: return
+        val wasSkip = playerPosition.value < 10000 && playerDuration.value > 30000
+
+        if (wasSkip) {
+            val sCount = (skipCounts[cur.id] ?: 0) + 1
+            skipCounts[cur.id] = sCount
+            savePlayCounts()
+            
+            if (sCount >= 3) { // Threshold for skip detection
+                songToReviewForDeletion.value = cur
+                isSkipDetectionDialogVisible.value = true
+            }
+        } else {
+            // If listened for a while, reset skip counter for this song
+            skipCounts[cur.id] = 0
+            savePlayCounts()
+        }
+
+        if (repeatMode.value == "ONE") { 
+            playSong(cur, emptyList(), playingSource.value, playingFolderName.value)
+            return 
+        }
+        
+        val idx = currentQueue.indexOfFirst { it.id == cur.id }
+        if (idx != -1) {
+            if (wasSkip && currentQueue.size > 10) {
+                // Smart Re-queue: Move the skipped song 5-8 positions ahead instead of losing it
+                val targetPos = (idx + 5 + (0..3).random()).coerceAtMost(currentQueue.size - 1)
+                val movedSong = currentQueue.removeAt(idx)
+                currentQueue.add(targetPos, movedSong)
+                
+                // After removal, the 'next' song is now at the old index 'idx'
+                if (idx < currentQueue.size) {
+                    playSong(currentQueue[idx], emptyList(), playingSource.value, playingFolderName.value)
+                } else {
+                    handleQueueEnd()
+                }
+            } else {
+                // Normal progression
+                val nextIdx = idx + 1
+                if (nextIdx < currentQueue.size) {
+                    playSong(currentQueue[nextIdx], emptyList(), playingSource.value, playingFolderName.value)
+                } else {
+                    handleQueueEnd()
+                }
+            }
+        }
+    }
+
+    private fun handleQueueEnd() {
+        if (repeatMode.value == "ALL") {
+            if (isShuffle.value) updateQueue()
+            if (currentQueue.isNotEmpty()) {
+                playSong(currentQueue[0], emptyList(), playingSource.value, playingFolderName.value)
+            }
+        } else {
+            stopPlayback()
+        }
+    }
     actual fun toggleRepeatMode() { repeatMode.value = when (repeatMode.value) { "OFF" -> "ALL"; "ALL" -> "ONE"; else -> "OFF" } }
-    actual fun previousSong() { val cur = currentSong.value ?: return; if (currentQueue.isEmpty()) { originalQueue = filteredSongs.toList(); updateQueue() }; val idx = currentQueue.indexOfFirst { it.id == cur.id }; if (currentQueue.isNotEmpty()) { val prevIdx = if (idx >= 0) (idx - 1 + currentQueue.size) % currentQueue.size else 0; playSong(currentQueue[prevIdx], originalQueue) } }
+    actual fun previousSong() { 
+        val cur = currentSong.value ?: return
+        
+        // Sequential movement in currentQueue, whether it's shuffled or not
+        val idx = currentQueue.indexOfFirst { it.id == cur.id }
+        if (currentQueue.isNotEmpty()) { 
+            val prevIdx = if (idx > 0) idx - 1 else if (repeatMode.value == "ALL") currentQueue.size - 1 else 0
+            playSong(currentQueue[prevIdx], emptyList(), playingSource.value, playingFolderName.value)
+        } 
+    }
     actual fun toggleShuffle() = setShuffle(!isShuffle.value)
     actual fun setShuffle(enabled: Boolean) { isShuffle.value = enabled; prefs.edit().putBoolean("is_shuffle", enabled).apply(); updateQueue() }
 
-    actual fun renameFolder(folder: Folder, newName: String) { val original = if (folder.originalPath.isNotEmpty()) folder.originalPath else folder.name; val overrides = prefs.getStringSet("folder_name_overrides", emptySet())?.toMutableSet() ?: mutableSetOf(); overrides.removeIf { it.startsWith("$original::") }; overrides.add("$original::$newName"); prefs.edit().putStringSet("folder_name_overrides", overrides).apply(); scanForMusic() }
-    private fun updateQueue() { currentQueue.clear(); currentQueue.addAll(if (isShuffle.value) originalQueue.shuffled() else originalQueue) }
+    actual fun renameFolder(folder: Folder, newName: String) { val original = folder.originalPath.ifEmpty { folder.name }; val overrides = prefs.getStringSet("folder_name_overrides", emptySet())?.toMutableSet() ?: mutableSetOf(); overrides.removeIf { it.startsWith("$original::") }; overrides.add("$original::$newName"); prefs.edit().putStringSet("folder_name_overrides", overrides).apply(); scanForMusic() }
+    
+    actual fun setFolderIcon(folder: Folder, iconName: String) {
+        val original = folder.originalPath.ifEmpty { folder.name }
+        prefs.edit().putString("folder_icon_$original", iconName).apply()
+        scanForMusic()
+    }
+    
+    actual fun getFolderIcon(folder: Folder): ImageVector {
+        val original = folder.originalPath.ifEmpty { folder.name }
+        var iconName = prefs.getString("folder_icon_$original", null)
+        
+        if (iconName == null) {
+            val name = folder.name.lowercase()
+            iconName = when {
+                name.contains("gym") || name.contains("workout") || name.contains("fitness") -> "gym"
+                name.contains("car") || name.contains("drive") || name.contains("road") -> "car"
+                name.contains("party") || name.contains("dance") || name.contains("club") -> "party"
+                name.contains("chill") || name.contains("relax") || name.contains("spa") -> "chill"
+                name.contains("rock") || name.contains("metal") || name.contains("guitar") -> "rock"
+                name.contains("bass") || name.contains("loud") || name.contains("sub") -> "bass"
+                name.contains("work") || name.contains("office") -> "work"
+                name.contains("school") || name.contains("study") || name.contains("learn") -> "school"
+                name.contains("night") || name.contains("sleep") || name.contains("bed") -> "night"
+                name.contains("travel") || name.contains("flight") || name.contains("trip") -> "travel"
+                name.contains("heart") || name.contains("love") || name.contains("fav") -> "heart"
+                name.contains("game") || name.contains("play") || name.contains("gaming") -> "game"
+                name.contains("coffee") || name.contains("morning") -> "coffee"
+                name.contains("worship") || name.contains("pray") || name.contains("god") -> "worship"
+                name.contains("church") || name.contains("religion") -> "church"
+                name.contains("star") || name.contains("best") || name.contains("hit") -> "star"
+                name.contains("cloud") -> "cloud"
+                name.contains("fire") || name.contains("hot") -> "fire"
+                name.contains("meditate") -> "meditate"
+                else -> "folder"
+            }
+        }
+
+        return when(iconName) {
+            "bass" -> Icons.Default.Speaker
+            "rock" -> Icons.Default.MusicNote
+            "party" -> Icons.Default.Celebration
+            "chill" -> Icons.Default.Spa
+            "gym" -> Icons.Default.FitnessCenter
+            "car" -> Icons.Default.DirectionsCar
+            "work" -> Icons.Default.Work
+            "school" -> Icons.Default.School
+            "night" -> Icons.Default.Nightlife
+            "travel" -> Icons.Default.Flight
+            "heart" -> Icons.Default.Favorite
+            "head" -> Icons.Default.Headphones
+            "star" -> Icons.Default.Star
+            "cloud" -> Icons.Default.Cloud
+            "fire" -> Icons.Default.Whatshot
+            "game" -> Icons.Default.Gamepad
+            "coffee" -> Icons.Default.Coffee
+            "worship" -> Icons.Default.SelfImprovement
+            "church" -> Icons.Default.Church
+            "meditate" -> Icons.Default.Spa
+            else -> Icons.Default.Folder
+        }
+    }
+
+    private fun updateQueue() { 
+        val cur = currentSong.value
+        if (isShuffle.value) {
+            if (cur != null) {
+                // Keep current song at index 0 and shuffle the rest
+                val others = originalQueue.filter { it.id != cur.id }.shuffled()
+                currentQueue.clear()
+                currentQueue.add(cur)
+                currentQueue.addAll(others)
+            } else {
+                currentQueue.clear()
+                currentQueue.addAll(originalQueue.shuffled())
+            }
+        } else {
+            currentQueue.clear()
+            currentQueue.addAll(originalQueue)
+        }
+    }
     actual fun deleteFolder(folder: Folder) { folder.songs.forEach { deleteSong(it, shouldScan = false) }; scanForMusic() }
     actual fun createNewFolder(name: String) { val n = name.trim(); if (n.isNotEmpty() && folders.none { it.name == n }) folders.add(Folder(n, emptyList(), n)) }
-    actual fun startSleepTimer() { sleepTimerJob?.cancel(); if (sleepTimerValue.value <= 0) { isSleepTimerActive.value = false; sleepTimerRemaining.value = ""; return }; isSleepTimerActive.value = true; sleepTimerJob = viewModelScope.launch { var rem = (sleepTimerValue.value * 60 * 1000).toLong(); while (rem > 0) { sleepTimerRemaining.value = String.format("%02d:%02d", rem / 60000, (rem % 60000) / 1000); delay(1000); rem -= 1000; if (!isSleepTimerActive.value) return@launch }; stopPlayback(); isSleepTimerActive.value = false; android.os.Process.killProcess(android.os.Process.myPid()) } }
+    actual fun startSleepTimer() { 
+        sleepTimerJob?.cancel()
+        if (sleepTimerValue.value <= 0) { 
+            isSleepTimerActive.value = false
+            sleepTimerRemaining.value = ""
+            musicService?.setVolume(1f) // Reset volume if cancelled
+            return 
+        }
+        isSleepTimerActive.value = true
+        sleepTimerJob = viewModelScope.launch { 
+            var rem = (sleepTimerValue.value * 60 * 1000).toLong()
+            val initialRem = rem
+            while (rem > 0) { 
+                sleepTimerRemaining.value = String.format("%02d:%02d", rem / 60000, (rem % 60000) / 1000)
+                
+                // Ramp down volume in last 2 minutes
+                if (rem <= 120000) {
+                    val vol = rem.toFloat() / 120000f
+                    musicService?.setVolume(vol.coerceIn(0f, 1f))
+                }
+                
+                delay(1000)
+                rem -= 1000
+                if (!isSleepTimerActive.value) {
+                    musicService?.setVolume(1f) // Reset volume if user cancels
+                    return@launch 
+                }
+            } 
+            stopPlayback()
+            isSleepTimerActive.value = false
+            android.os.Process.killProcess(android.os.Process.myPid()) 
+        } 
+    }
     actual fun cancelSleepTimer() { isSleepTimerActive.value = false; sleepTimerJob?.cancel(); sleepTimerRemaining.value = "" }
     private fun startProgressUpdates() { progressJob?.cancel(); progressJob = viewModelScope.launch { while (isActive) { musicService?.let { if (it.isPlaying()) { val pos = it.getCurrentPosition().toFloat(); playerPosition.value = pos; if (System.currentTimeMillis() % 5000 < 600) prefs.edit().putFloat("last_pos", pos).apply() } }; delay(500) } } }
     actual fun setLanguage(lang: String) { currentLanguage.value = lang; prefs.edit().putString("lang", lang).apply(); val code = when(lang) { "Български" -> "bg"; "Русский" -> "ru"; "Deutsch" -> "de"; "日本語" -> "ja"; else -> "en" }; AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(code)) }
@@ -468,9 +1005,88 @@ actual class MusicViewModel(private val app: Application) : AndroidViewModel(app
     actual fun getGenreIcon(genre: String): ImageVector = when (genre.lowercase()) { "all songs" -> Icons.Default.MusicNote; "rock" -> Icons.Default.MusicNote; "jazz" -> Icons.Default.MusicNote; "rap", "hip hop", "hip-hop" -> Icons.Default.Mic; "pop" -> Icons.Default.AutoAwesome; "electronic", "dance", "techno" -> Icons.Default.FlashOn; "classical" -> Icons.Default.Album; "phonk" -> Icons.Default.FlashOn; "lo-fi", "lofi" -> Icons.Default.MusicNote; "folders", "unknown", "music", "other" -> Icons.Default.Folder; else -> Icons.Default.Style }
     actual fun identifyMusic(context: Any) { val ctx = context as Context; try { val intent = Intent("com.google.android.googlequicksearchbox.MUSIC_SEARCH"); intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); ctx.startActivity(intent) } catch (e: Exception) { try { val intent = Intent(Intent.ACTION_VIEW, Uri.parse("shazam://identify")); intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); ctx.startActivity(intent) } catch (e2: Exception) { val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=what+is+this+song")); intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); ctx.startActivity(intent) } } }
     actual fun saveManualLyrics(song: Song, lyrics: String) { val key = getLyricsKey(song); prefs.edit().putString(key, lyrics).apply(); currentLyrics.value = lyrics; parseLrc(lyrics) }
-    private fun parseLrc(lrc: String) { syncedLyrics.clear(); val lines = lrc.split("\n"); val pattern = java.util.regex.Pattern.compile("\\[(\\d{1,2}):(\\d{2})[\\.:](\\d{2,3})\\](.*)"); var hasTimestamps = false; lines.forEach { line -> val matcher = pattern.matcher(line.trim()); if (matcher.find()) { hasTimestamps = true; val min = matcher.group(1)?.toLong() ?: 0L; val sec = matcher.group(2)?.toLong() ?: 0L; val msStr = matcher.group(3) ?: "0"; val text = matcher.group(4)?.trim() ?: ""; val ms = msStr.toLong(); val finalMs = if (msStr.length == 2) ms * 10 else ms; val timestamp = (min * 60 * 1000) + (sec * 1000) + finalMs; syncedLyrics.add(timestamp to text) } }; if (!hasTimestamps && lrc.isNotBlank()) { val plainLines = lines.map { it.trim() }.filter { it.isNotBlank() }; if (plainLines.isNotEmpty()) { val totalDuration = currentSong.value?.duration ?: 0L; if (totalDuration > 0) { val startPadding = (totalDuration * 0.05).toLong(); val usableDuration = (totalDuration * 0.90).toLong(); val interval = if (plainLines.size > 1) usableDuration / (plainLines.size - 1) else 0; plainLines.forEachIndexed { index, text -> syncedLyrics.add((startPadding + (index * interval)) to text) } } } }; syncedLyrics.sortBy { it.first } }
+    private fun parseLrc(lrc: String) { syncedLyrics.clear(); val lines = lrc.split("\n"); val pattern = java.util.regex.Pattern.compile("\\[(\\d{1,2}):(\\d{2})[.:](\\d{2,3})](.*)"); var hasTimestamps = false; lines.forEach { line -> val matcher = pattern.matcher(line.trim()); if (matcher.find()) { hasTimestamps = true; val min = matcher.group(1)?.toLong() ?: 0L; val sec = matcher.group(2)?.toLong() ?: 0L; val msStr = matcher.group(3) ?: "0"; val text = matcher.group(4)?.trim() ?: ""; val ms = msStr.toLong(); val finalMs = if (msStr.length == 2) ms * 10 else ms; val timestamp = (min * 60 * 1000) + (sec * 1000) + finalMs; syncedLyrics.add(timestamp to text) } }; if (!hasTimestamps && lrc.isNotBlank()) { val plainLines = lines.map { it.trim() }.filter { it.isNotBlank() }; if (plainLines.isNotEmpty()) { val totalDuration = currentSong.value?.duration ?: 0L; if (totalDuration > 0) { val startPadding = (totalDuration * 0.05).toLong(); val usableDuration = (totalDuration * 0.90).toLong(); val interval = if (plainLines.size > 1) usableDuration / (plainLines.size - 1) else 0; plainLines.forEachIndexed { index, text -> syncedLyrics.add((startPadding + (index * interval)) to text) } } } }; syncedLyrics.sortBy { it.first } }
     actual fun fetchLyrics(song: Song) { viewModelScope.launch { isLyricsLoading.value = true; currentLyrics.value = null; syncedLyrics.clear(); val idKey = getLyricsKey(song); val metaKey = getLyricsFallbackKey(song); val manual = prefs.getString(idKey, null) ?: prefs.getString(metaKey, null) ?: prefs.getString("manual_lyrics_${song.id}", null); if (manual != null) { currentLyrics.value = manual; parseLrc(manual); isLyricsLoading.value = false; return@launch }; val result = withContext(Dispatchers.IO) { try { val url = "https://api.lyrics.ovh/v1/${Uri.encode(song.artist)}/${Uri.encode(song.title)}"; URL(url).readText().let { JSONObject(it).getString("lyrics") } } catch (e: Exception) { null } }; if (currentSong.value?.id == song.id) { currentLyrics.value = result ?: "Lyrics not found for this song."; if (result != null) parseLrc(result) }; isLyricsLoading.value = false } }
     actual fun searchOnline(query: String) { if (query.isBlank()) return; viewModelScope.launch { isOnlineSearching.value = true; onlineSongs.clear(); try { YouTubeExtractor.init(app); val songs = YouTubeExtractor.search(query); if (songs.isEmpty()) Toast.makeText(app, "No results found", Toast.LENGTH_SHORT).show() else onlineSongs.addAll(songs) } catch (e: Exception) { e.printStackTrace(); Toast.makeText(app, "Error: ${e.localizedMessage}", Toast.LENGTH_LONG).show() } finally { isOnlineSearching.value = false } } }
     actual fun saveFilterShortTracks(enabled: Boolean) { filterShortTracks.value = enabled; prefs.edit().putBoolean("filter_short_tracks", enabled).apply() }
     actual fun saveFilterNoMetadata(enabled: Boolean) { filterNoMetadata.value = enabled; prefs.edit().putBoolean("filter_no_metadata", enabled).apply() }
+    actual fun saveIgnoreAudioFocusLoss(enabled: Boolean) { ignoreAudioFocusLoss.value = enabled; prefs.edit().putBoolean("ignore_audio_focus_loss", enabled).apply() }
+    actual fun saveRandomPreviousOnShuffle(enabled: Boolean) { randomPreviousOnShuffle.value = enabled; prefs.edit().putBoolean("random_previous_on_shuffle", enabled).apply() }
+    private fun setPhoneVolume(percent: Float) {
+        try {
+            val audioManager = app.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            val maxVolume = audioManager.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+            val targetVolume = (maxVolume * percent).toInt()
+            audioManager.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, targetVolume, android.media.AudioManager.FLAG_SHOW_UI)
+        } catch (e: Exception) { e.printStackTrace() }
+    }
+
+    actual fun setCookingMode(enabled: Boolean) { 
+        isCookingModeActive.value = enabled
+        prefs.edit().putBoolean("cooking_mode", enabled).apply()
+        if (enabled) {
+            setGymMode(false)
+            setSleepMode(false)
+            setFocusMode(false)
+            setPhoneVolume(1.0f) // System volume to 100%
+            setVolume(1.0f)      // App volume to 100%
+            toggleEqualizer(true)
+            setBassBoost(1000)
+        } else {
+            setBassBoost(prefs.getInt("bass_boost", 0))
+        }
+    }
+
+    actual fun setGymMode(enabled: Boolean) {
+        isGymModeActive.value = enabled
+        prefs.edit().putBoolean("gym_mode", enabled).apply()
+        if (enabled) {
+            setCookingMode(false)
+            setSleepMode(false)
+            setFocusMode(false)
+            setPhoneVolume(0.9f)  // System volume to 90%
+            setVolume(0.85f)
+            setEqPreset("Rock")
+            setBassBoost(800)
+        }
+    }
+
+    actual fun setSleepMode(enabled: Boolean) {
+        isSleepModeActive.value = enabled
+        prefs.edit().putBoolean("sleep_mode", enabled).apply()
+        if (enabled) {
+            setCookingMode(false)
+            setGymMode(false)
+            setFocusMode(false)
+            setPhoneVolume(0.3f)  // System volume to 30%
+            setVolume(0.2f)
+            setBassBoost(0)
+            sleepTimerValue.value = 30f
+            startSleepTimer()
+        } else {
+            cancelSleepTimer()
+        }
+    }
+
+    actual fun setFocusMode(enabled: Boolean) {
+        isFocusModeActive.value = enabled
+        prefs.edit().putBoolean("focus_mode", enabled).apply()
+        if (enabled) {
+            setCookingMode(false)
+            setGymMode(false)
+            setSleepMode(false)
+            setPhoneVolume(0.5f)  // System volume to 50%
+            setVolume(0.4f)
+            setEqPreset("Classical")
+            setBassBoost(100)
+        }
+    }
+
+    actual fun disableAllModes() {
+        if (isCookingModeActive.value) setCookingMode(false)
+        if (isGymModeActive.value) setGymMode(false)
+        if (isSleepModeActive.value) setSleepMode(false)
+        if (isFocusModeActive.value) setFocusMode(false)
+    }
+    actual fun saveVisualizerStyle(style: String) { visualizerStyle.value = style; prefs.edit().putString("visualizer_style", style).apply() }
 }

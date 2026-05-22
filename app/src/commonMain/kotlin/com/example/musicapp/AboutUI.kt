@@ -42,7 +42,7 @@ fun AboutView(vm: MusicViewModel, onBack: () -> Unit) {
             .fillMaxSize()
             .background(bgColor)
     ) {
-        Header(Res.about, vm, onBack)
+        Header(Res.about, vm, onBack = onBack)
         
         Column(
             modifier = Modifier

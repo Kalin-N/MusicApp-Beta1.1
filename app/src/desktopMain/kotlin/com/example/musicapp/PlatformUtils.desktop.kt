@@ -17,11 +17,15 @@ actual fun PlatformCircularImage(
     uri: String?,
     fallbackIcon: ImageVector,
     size: Int,
+    isCircular: Boolean,
     songUriForFallback: String?
 ) {
     // Basic implementation for now
     Box(
-        modifier = Modifier.size(size.dp).clip(CircleShape).background(AppDesign.secondaryColor),
+        modifier = Modifier
+            .size(size.dp)
+            .then(if (isCircular) Modifier.clip(CircleShape) else Modifier)
+            .background(AppDesign.secondaryColor),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -45,4 +49,13 @@ actual fun platformFormatTime(ms: Long): String {
     val mins = totalSecs / 60
     val secs = totalSecs % 60
     return "${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}"
+}
+
+actual fun platformIdentifyMusic(vm: MusicViewModel) {
+    // Not implemented for desktop
+}
+
+@Composable
+actual fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) {
+    // No system back button on desktop
 }

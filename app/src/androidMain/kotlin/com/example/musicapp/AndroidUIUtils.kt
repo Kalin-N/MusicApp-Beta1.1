@@ -31,10 +31,11 @@ import kotlinx.coroutines.withContext
 import java.net.URL
 
 @Composable
-fun CircularImage(
+fun ImageWithMetadata(
     uri: String?,
     fallbackIcon: ImageVector = Icons.Default.Person,
     size: Int = 48,
+    isCircular: Boolean = true,
     songUriForFallback: String? = null
 ) {
     val context = LocalContext.current
@@ -68,7 +69,10 @@ fun CircularImage(
     }
 
     Box(
-        modifier = Modifier.size(size.dp).clip(CircleShape).background(AppDesign.secondaryColor),
+        modifier = Modifier
+            .size(size.dp)
+            .then(if (isCircular) Modifier.clip(CircleShape) else Modifier)
+            .background(AppDesign.secondaryColor),
         contentAlignment = Alignment.Center
     ) {
         if (bitmap != null) {
@@ -87,4 +91,14 @@ fun CircularImage(
             )
         }
     }
+}
+
+@Composable
+fun CircularImage(
+    uri: String?,
+    fallbackIcon: ImageVector = Icons.Default.Person,
+    size: Int = 48,
+    songUriForFallback: String? = null
+) {
+    ImageWithMetadata(uri, fallbackIcon, size, true, songUriForFallback)
 }

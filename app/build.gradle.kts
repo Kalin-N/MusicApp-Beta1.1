@@ -25,7 +25,7 @@ kotlin {
                 implementation(compose.ui)
                 implementation(compose.components.resources)
                 implementation(compose.components.uiToolingPreview)
-                implementation(libs.androidx.compose.material.icons.extended)
+                implementation(compose.materialIconsExtended)
 
                 implementation(libs.retrofit.main)
                 implementation(libs.retrofit.gson)
@@ -75,8 +75,8 @@ android {
         applicationId = "com.example.musicapp"
         minSdk = 24
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.4-beta"
+        versionCode = 5
+        versionName = "1.5"
     }
     
     // Crucial: Tell Android where to find the source and resources
@@ -101,7 +101,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Exe)
             packageName = "MusicPlusPlus"
-            packageVersion = "1.4.0"
+            packageVersion = "1.5.0"
         }
     }
 }
