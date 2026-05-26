@@ -1,5 +1,8 @@
 package com.example.musicapp
 
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -24,10 +27,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -43,170 +48,355 @@ fun LibraryView(
     var showEditDialog by remember { mutableStateOf<Song?>(null) }
     var reorderFromIndex by remember { mutableStateOf<Int?>(null) }
 
-    Box(modifier = Modifier.fillMaxSize().background(bgColor)) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            if (vm.currentLibraryView.value == "CATEGORIES") {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = { Text(Res.search_placeholder, color = Color.Gray) },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = if (isDark) AppDesign.secondaryColor else Color(0xFFE0E0E0),
-                            unfocusedContainerColor = if (isDark) AppDesign.secondaryColor else Color(0xFFE0E0E0),
-                            focusedTextColor = textColor,
-                            unfocusedTextColor = textColor
-                        ),
-                        leadingIcon = { Icon(Icons.Default.Search, null, tint = JungleGreen) },
-                        shape = RoundedCornerShape(12.dp)
-                    )
-                }
-            }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(bgColor)) {
+        val isWide = maxWidth > 800.dp
 
-            when (vm.currentLibraryView.value) {
-                "CATEGORIES" -> {
-                    val filtered = vm.filteredSongs.filter { song ->
-                        val matchesSearch = if (searchQuery.isEmpty()) true 
-                                           else song.title.fuzzyMatches(searchQuery) || song.artist.fuzzyMatches(searchQuery)
-                        val matchesGenre = if (vm.selectedGenreFilter.value == null) true
-                                           else song.genre == vm.selectedGenreFilter.value
-                        matchesSearch && matchesGenre
-                    }
-                    if (searchQuery.isNotEmpty() || vm.selectedGenreFilter.value != null) {
+        if (isWide) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                // LEFT SIDE: Categories List (Master Sidebar)
+                Column(modifier = Modifier.weight(0.3f).fillMaxHeight().background(AppDesign.getSurfaceColor(isDark))) {
+                    LibrarySettingsSwitcher(vm, isDark)
+                    
+                    SidebarContent(vm, isDark)
+                }
+
+                // RIGHT SIDE: Detailed View
+                Box(modifier = Modifier.weight(0.7f).fillMaxHeight()) {
+                    val currentView = vm.currentLibraryView.value
+                    if (currentView == "SETTINGS" && isWide) {
+                        // On Wide desktop, "Settings" main menu is in sidebar, so show Preferences on the right
+                        SettingsView(vm) { vm.currentLibraryView.value = "CATEGORIES" }
+                    } else if (currentView == "CATEGORIES" && searchQuery.isEmpty() && vm.selectedGenreFilter.value == null) {
+                        // Default detailed view when nothing is selected
                         SongListView(
                             vm,
-                            filtered,
-                            if (searchQuery.isNotEmpty()) "Search Results" else "Filtered: ${vm.selectedGenreFilter.value}",
-                            onEdit = { showEditDialog = it }) { searchQuery = ""; vm.selectedGenreFilter.value = null }
+                            vm.filteredSongs,
+                            "All Songs",
+                            hasSort = true,
+                            onEdit = { showEditDialog = it },
+                            onBack = null
+                        )
                     } else {
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(2),
-                            modifier = Modifier.fillMaxSize().background(bgColor),
-                            contentPadding = PaddingValues(16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            itemsIndexed(vm.categoryOrder) { index, cat ->
-                                    CategoryCard(
-                                        title = when(cat) {
-                                            "All Songs" -> Res.all_songs
-                                            "Artists" -> Res.artists
-                                            "Albums" -> Res.albums
-                                            "Genres" -> Res.genres
-                                            "Favorites" -> Res.favorites
-                                            "Playlists" -> Res.playlists
-                                            "Smart Playlists" -> Res.smart_playlists
-                                            "Online Search" -> Res.online_music
-                                            else -> cat
-                                        },
-                                        icon = when (cat) {
-                                            "All Songs" -> Icons.Default.MusicNote
-                                            "Artists" -> Icons.Default.Person
-                                            "Albums" -> Icons.Default.Album
-                                            "Genres" -> Icons.Default.Style
-                                            "Favorites" -> Icons.Default.Favorite
-                                            "Smart Playlists" -> Icons.Default.AutoFixHigh
-                                            "Online Search" -> Icons.Default.Language
-                                            "Modes" -> Icons.Default.Dashboard
-                                            "Archived" -> Icons.Default.Archive
-                                            else -> Icons.AutoMirrored.Filled.PlaylistPlay
-                                        },
-                                        vm = vm,
-                                        isDragging = reorderFromIndex == index,
-                                        onLongClick = { reorderFromIndex = index },
-                                        onClick = {
-                                            if (reorderFromIndex != null) {
-                                                vm.swapCategories(reorderFromIndex!!, index)
-                                                reorderFromIndex = null
-                                            } else {
-                                                vm.currentLibraryView.value = cat.uppercase()
-                                            }
-                                        }
-                                    )
-                                }
-                            }
+                        // Detailed content
+                        LibraryDetailContent(vm, searchQuery, { searchQuery = it }, { showEditDialog = it }, isWide)
                     }
                 }
-
-                "ALL SONGS" -> SongListView(
-                    vm,
-                    vm.filteredSongs,
-                    "All Songs",
-                    hasSort = false,
-                    onEdit = { showEditDialog = it }) {
-                    vm.currentLibraryView.value = "CATEGORIES"
+            }
+        } else {
+            // MOBILE / NARROW VIEW (Original Column)
+            Column(modifier = Modifier.fillMaxSize()) {
+                if (vm.isDesktop) {
+                    LibrarySettingsSwitcher(vm, isDark)
                 }
-
-                "FAVORITES" -> SongListView(
-                    vm,
-                    vm.favoriteSongs,
-                    "Favorites",
-                    onEdit = { showEditDialog = it }) {
-                    vm.currentLibraryView.value = "CATEGORIES"
+                
+                if (vm.currentLibraryView.value == "CATEGORIES") {
+                    SearchBar(searchQuery, { searchQuery = it }, Res.search_placeholder)
                 }
-
-                "ARTISTS" -> ArtistListView(vm)
-                "ALBUMS" -> AlbumListView(vm)
-                "GENRES" -> GenreListView(vm)
-                "PLAYLISTS" -> PlaylistListView(vm)
-                "SMART PLAYLISTS" -> SmartPlaylistListView(vm)
-                "MODES" -> ModesListView(vm)
-                "ARCHIVED" -> ArchivedSongsView(vm)
-                "ARTIST SONGS" -> SongListView(
-                    vm,
-                    vm.selectedArtist.value?.songs.orEmpty(),
-                    vm.selectedArtist.value?.name ?: "Artist",
-                    onEdit = { showEditDialog = it }) {
-                    vm.currentLibraryView.value = "ARTISTS"
-                }
-
-                "ALBUM SONGS" -> SongListView(
-                    vm,
-                    vm.selectedAlbum.value?.songs.orEmpty(),
-                    vm.selectedAlbum.value?.name ?: "Album",
-                    onEdit = { showEditDialog = it }) { vm.currentLibraryView.value = "ALBUMS" }
-
-                "GENRE SONGS" -> SongListView(
-                    vm,
-                    vm.selectedGenreObject.value?.songs.orEmpty(),
-                    vm.selectedGenreObject.value?.name ?: "Genre",
-                    onEdit = { showEditDialog = it }) { vm.currentLibraryView.value = "GENRES" }
-
-                "PLAYLIST SONGS" -> SongListView(
-                    vm,
-                    vm.selectedPlaylist.value?.songs.orEmpty(),
-                    vm.selectedPlaylist.value?.name ?: "Playlist",
-                    isPlaylist = true,
-                    onEdit = { showEditDialog = it }) {
-                    vm.currentLibraryView.value = "PLAYLISTS"
-                }
-
-                "SMART PLAYLIST SONGS" -> SongListView(
-                    vm,
-                    vm.selectedSmartPlaylist.value?.songs.orEmpty(),
-                    vm.selectedSmartPlaylist.value?.name ?: "Smart Playlist",
-                    onEdit = { showEditDialog = it }) {
-                    vm.currentLibraryView.value = "SMART PLAYLISTS"
-                }
-
-                "ONLINE SEARCH" -> OnlineSearchView(vm)
+                LibraryDetailContent(vm, searchQuery, { searchQuery = it }, { showEditDialog = it }, false)
             }
         }
     }
 }
 
 @Composable
-fun GenreListView(vm: MusicViewModel) {
+fun SidebarContent(vm: MusicViewModel, isDark: Boolean) {
+    val currentView = vm.currentLibraryView.value
+    val settingsViews = listOf("SETTINGS", "SETTINGS_PAGE", "TOOLS", "STATS", "ABOUT", "COMPUTER_LIBRARY", "GENERAL_SETTINGS")
+    val isSettingsMode = settingsViews.any { currentView == it || currentView.startsWith(it) } || vm.selectedTab.value == 2
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (!isSettingsMode) {
+            SearchBar("", {}, Res.search_placeholder) // Simple search bar placeholder for sidebar
+        }
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (!isSettingsMode) {
+                items(vm.categoryOrder.size) { index ->
+                    val cat = vm.categoryOrder[index]
+                    val title = when(cat) {
+                        "All Songs" -> Res.all_songs
+                        "Artists" -> Res.artists
+                        "Albums" -> Res.albums
+                        "Genres" -> Res.genres
+                        "Favorites" -> Res.favorites
+                        "Playlists" -> Res.playlists
+                        "Smart Playlists" -> Res.smart_playlists
+                        "Online Search" -> Res.online_music
+                        "Folders" -> Res.folders
+                        else -> cat
+                    }
+                    val icon = when (cat) {
+                        "All Songs" -> Icons.Default.MusicNote
+                        "Artists" -> Icons.Default.Person
+                        "Albums" -> Icons.Default.Album
+                        "Genres" -> Icons.Default.Style
+                        "Favorites" -> Icons.Default.Favorite
+                        "Smart Playlists" -> Icons.Default.AutoFixHigh
+                        "Online Search" -> Icons.Default.Language
+                        "Folders" -> Icons.Default.Folder
+                        "Modes" -> Icons.Default.Dashboard
+                        "Archived" -> Icons.Default.Archive
+                        else -> Icons.AutoMirrored.Filled.PlaylistPlay
+                    }
+                    
+                    CategoryCard(
+                        title = title,
+                        icon = icon,
+                        vm = vm,
+                        onClick = { vm.currentLibraryView.value = cat.uppercase() },
+                        onLongClick = {}
+                    )
+                }
+            } else {
+                // Settings Grid
+                item {
+                    CategoryCard(
+                        title = "Preferences",
+                        icon = Icons.Default.Settings,
+                        vm = vm,
+                        onClick = { vm.currentLibraryView.value = "SETTINGS_PAGE" },
+                        onLongClick = {}
+                    )
+                }
+                item {
+                    CategoryCard(
+                        title = "Music Tools",
+                        icon = Icons.Default.Build,
+                        vm = vm,
+                        onClick = { vm.currentLibraryView.value = "TOOLS" },
+                        onLongClick = {}
+                    )
+                }
+                item {
+                    CategoryCard(
+                        title = "Statistics",
+                        icon = Icons.Default.BarChart,
+                        vm = vm,
+                        onClick = { vm.currentLibraryView.value = "STATS" },
+                        onLongClick = {}
+                    )
+                }
+                item {
+                    CategoryCard(
+                        title = "About",
+                        icon = Icons.Default.Info,
+                        vm = vm,
+                        onClick = { vm.currentLibraryView.value = "ABOUT" },
+                        onLongClick = {}
+                    )
+                }
+                
+                if (vm.isDesktop) {
+                    item {
+                        val isRunning = vm.isFileServerRunning.value
+                        CategoryCard(
+                            title = if (isRunning) "Stop Sync" else "Start Sync",
+                            icon = if (isRunning) Icons.Default.Stop else Icons.Default.Sync,
+                            vm = vm,
+                            onClick = { if (isRunning) vm.stopFileServer() else vm.startFileServer() },
+                            onLongClick = {}
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun LibrarySettingsSwitcher(vm: MusicViewModel, isDark: Boolean) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        val currentView = vm.currentLibraryView.value
+        val settingsViews = listOf("SETTINGS", "SETTINGS_PAGE", "TOOLS", "STATS", "ABOUT", "COMPUTER_LIBRARY", "GENERAL_SETTINGS")
+        val isSettings = settingsViews.any { currentView == it || currentView.startsWith(it) } || vm.selectedTab.value == 2
+
+        Text(
+            Res.library,
+            color = if (!isSettings) JungleGreen else Color.Gray,
+            modifier = Modifier.padding(horizontal = 12.dp).clickable { vm.currentLibraryView.value = "CATEGORIES" },
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Black
+        )
+        Text("|", color = Color.Gray.copy(alpha = 0.5f), fontSize = 24.sp)
+        Text(
+            Res.settings,
+            color = if (isSettings) JungleGreen else Color.Gray,
+            modifier = Modifier.padding(horizontal = 12.dp).clickable { vm.currentLibraryView.value = "SETTINGS" },
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Black
+        )
+    }
+}
+
+@Composable
+fun LibraryDetailContent(
+    vm: MusicViewModel,
+    searchQuery: String,
+    onSearchChange: (String) -> Unit,
+    onEdit: (Song) -> Unit,
+    isWide: Boolean
+) {
+    val filtered = vm.filteredSongs.filter { song ->
+        val matchesSearch = if (searchQuery.isEmpty()) true 
+                           else song.title.fuzzyMatches(searchQuery) || song.artist.fuzzyMatches(searchQuery)
+        val matchesGenre = if (vm.selectedGenreFilter.value == null) true
+                           else song.genre == vm.selectedGenreFilter.value
+        matchesSearch && matchesGenre
+    }
+
+    if ((searchQuery.isNotEmpty() || vm.selectedGenreFilter.value != null) && vm.currentLibraryView.value == "CATEGORIES") {
+        SongListView(
+            vm,
+            filtered,
+            if (searchQuery.isNotEmpty()) "Search Results" else "Filtered: ${vm.selectedGenreFilter.value}",
+            onEdit = onEdit,
+            onBack = { onSearchChange(""); vm.selectedGenreFilter.value = null }
+        )
+    } else {
+        when (vm.currentLibraryView.value) {
+            "CATEGORIES" -> {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 160.dp),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    itemsIndexed(vm.categoryOrder) { index, cat ->
+                        CategoryCard(
+                            title = when(cat) {
+                                "All Songs" -> Res.all_songs
+                                "Artists" -> Res.artists
+                                "Albums" -> Res.albums
+                                "Genres" -> Res.genres
+                                "Favorites" -> Res.favorites
+                                "Playlists" -> Res.playlists
+                                "Smart Playlists" -> Res.smart_playlists
+                                "Online Search" -> Res.online_music
+                                "Folders" -> Res.folders
+                                else -> cat
+                            },
+                            icon = when (cat) {
+                                "All Songs" -> Icons.Default.MusicNote
+                                "Artists" -> Icons.Default.Person
+                                "Albums" -> Icons.Default.Album
+                                "Genres" -> Icons.Default.Style
+                                "Favorites" -> Icons.Default.Favorite
+                                "Smart Playlists" -> Icons.Default.AutoFixHigh
+                                "Online Search" -> Icons.Default.Language
+                                "Folders" -> Icons.Default.Folder
+                                "Modes" -> Icons.Default.Dashboard
+                                "Archived" -> Icons.Default.Archive
+                                else -> Icons.AutoMirrored.Filled.PlaylistPlay
+                            },
+                            vm = vm,
+                            onLongClick = { }, // Reordering handled in wide view or specifically here
+                            onClick = { vm.currentLibraryView.value = cat.uppercase() }
+                        )
+                    }
+                }
+            }
+
+            "ALL SONGS" -> SongListView(
+                vm,
+                vm.filteredSongs,
+                "All Songs",
+                hasSort = false,
+                onEdit = onEdit,
+                onBack = if (isWide) null else { { vm.currentLibraryView.value = "CATEGORIES" } }
+            )
+
+            "FAVORITES" -> SongListView(
+                vm,
+                vm.favoriteSongs,
+                "Favorites",
+                onEdit = onEdit,
+                onBack = if (isWide) null else { { vm.currentLibraryView.value = "CATEGORIES" } }
+            )
+
+            "ARTISTS" -> ArtistListView(vm, isWide)
+            "ALBUMS" -> AlbumListView(vm, isWide)
+            "GENRES" -> GenreListView(vm, isWide)
+            "PLAYLISTS" -> PlaylistListView(vm, isWide)
+            "SMART PLAYLISTS" -> SmartPlaylistListView(vm, isWide)
+            "FOLDERS" -> FolderView(vm, Unit)
+            "SETTINGS" -> SettingsMenuView(vm) { view ->
+                if (view == "MENU") vm.currentLibraryView.value = "CATEGORIES"
+                else vm.currentLibraryView.value = if (view == "SETTINGS") "SETTINGS_PAGE" else view
+            }
+            "COMPUTER_LIBRARY" -> ComputerLibraryView(vm) { vm.currentLibraryView.value = "SETTINGS" }
+            "TOOLS" -> MusicToolsView(vm) { vm.currentLibraryView.value = "SETTINGS" }
+            "STATS" -> StatisticsView(vm) { vm.currentLibraryView.value = "SETTINGS" }
+            "ABOUT" -> AboutView(vm) { vm.currentLibraryView.value = "SETTINGS" }
+            "SETTINGS_PAGE" -> SettingsView(vm) { vm.currentLibraryView.value = "SETTINGS" }
+            "MODES" -> ModesListView(vm, isWide)
+            "ARCHIVED" -> ArchivedSongsView(vm, isWide)
+            
+            "ARTIST SONGS" -> SongListView(
+                vm,
+                vm.selectedArtist.value?.songs.orEmpty(),
+                vm.selectedArtist.value?.name ?: "Artist",
+                onEdit = onEdit,
+                onBack = { vm.currentLibraryView.value = "ARTISTS" }
+            )
+
+            "ALBUM SONGS" -> SongListView(
+                vm,
+                vm.selectedAlbum.value?.songs.orEmpty(),
+                vm.selectedAlbum.value?.name ?: "Album",
+                onEdit = onEdit,
+                onBack = { vm.currentLibraryView.value = "ALBUMS" }
+            )
+
+            "GENRE SONGS" -> SongListView(
+                vm,
+                vm.selectedGenreObject.value?.songs.orEmpty(),
+                vm.selectedGenreObject.value?.name ?: "Genre",
+                onEdit = onEdit,
+                onBack = { vm.currentLibraryView.value = "GENRES" }
+            )
+
+            "PLAYLIST SONGS" -> SongListView(
+                vm,
+                vm.selectedPlaylist.value?.songs.orEmpty(),
+                vm.selectedPlaylist.value?.name ?: "Playlist",
+                isPlaylist = true,
+                onEdit = onEdit,
+                onBack = { vm.currentLibraryView.value = "PLAYLISTS" }
+            )
+
+            "SMART PLAYLIST SONGS" -> SongListView(
+                vm,
+                vm.selectedSmartPlaylist.value?.songs.orEmpty(),
+                vm.selectedSmartPlaylist.value?.name ?: "Smart Playlist",
+                isPlaylist = true,
+                onEdit = onEdit,
+                onBack = { vm.currentLibraryView.value = "SMART PLAYLISTS" }
+            )
+
+            "ONLINE SEARCH" -> OnlineSearchView(vm)
+        }
+    }
+}
+
+@Composable
+fun GenreListView(vm: MusicViewModel, isWide: Boolean = false) {
     val isDark = vm.darkMode.value
     val bgColor = AppDesign.getBackgroundColor(isDark)
     val textColor = AppDesign.getTextColor(isDark)
 
     Column(modifier = Modifier.fillMaxSize().background(bgColor)) {
-        Header("Genres", vm, hasFilter = true) { vm.currentLibraryView.value = "CATEGORIES" }
+        Header("Genres", vm, hasFilter = true, onBack = if (isWide) null else { { vm.currentLibraryView.value = "CATEGORIES" } })
         LazyColumn {
             items(vm.genres) { g ->
                 Row(
@@ -234,13 +424,13 @@ fun GenreListView(vm: MusicViewModel) {
 }
 
 @Composable
-fun SmartPlaylistListView(vm: MusicViewModel) {
+fun SmartPlaylistListView(vm: MusicViewModel, isWide: Boolean = false) {
     val isDark = vm.darkMode.value
     val bgColor = AppDesign.getBackgroundColor(isDark)
     val textColor = AppDesign.getTextColor(isDark)
 
     Column(modifier = Modifier.fillMaxSize().background(bgColor)) {
-        Header("Smart Playlists", vm, onBack = { vm.currentLibraryView.value = "CATEGORIES" })
+        Header("Smart Playlists", vm, onBack = if (isWide) null else { { vm.currentLibraryView.value = "CATEGORIES" } })
         LazyColumn {
             items(vm.smartPlaylists) { p ->
                 Row(
@@ -267,15 +457,16 @@ fun SmartPlaylistListView(vm: MusicViewModel) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun PlaylistListView(vm: MusicViewModel) {
+fun PlaylistListView(vm: MusicViewModel, isWide: Boolean = false) {
     val isDark = vm.darkMode.value
     val bgColor = AppDesign.getBackgroundColor(isDark)
     val textColor = AppDesign.getTextColor(isDark)
     var showCreate by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize().background(bgColor)) {
-        Header("Playlists", vm, onBack = { vm.currentLibraryView.value = "CATEGORIES" })
+        Header("Playlists", vm, onBack = if (isWide) null else { { vm.currentLibraryView.value = "CATEGORIES" } })
         Button(
             onClick = { showCreate = true },
             modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -286,25 +477,35 @@ fun PlaylistListView(vm: MusicViewModel) {
         LazyColumn {
             items(vm.playlists) { p ->
                 Row(
-                    modifier = Modifier.fillMaxWidth().clickable {
-                        vm.selectedPlaylist.value = p; vm.currentLibraryView.value =
-                        "PLAYLIST SONGS"
-                    }.padding(16.dp), verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.fillMaxWidth().combinedClickable(
+                        onClick = {
+                            vm.selectedPlaylist.value = p
+                            vm.currentLibraryView.value = "PLAYLIST SONGS"
+                        },
+                        onLongClick = {
+                            vm.playlistToManage.value = p
+                            vm.isPlaylistMenuVisible.value = true
+                        }
+                    ).padding(16.dp), 
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.PlaylistPlay, null, tint = AppDesign.iconColor)
-                    Spacer(Modifier.width(12.dp))
+                    Icon(vm.getPlaylistIcon(p), null, tint = AppDesign.iconColor, modifier = Modifier.size(28.dp))
+                    Spacer(Modifier.width(16.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(p.name, color = textColor, fontSize = 16.sp)
+                            Text(p.name, color = textColor, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                             if (vm.playingSource.value == p.name) {
                                 Spacer(Modifier.width(8.dp))
-                                Box(modifier = Modifier.size(8.dp).background(JungleGreen, CircleShape))
+                                NowPlayingAnimation(barHeight = 12.dp)
                             }
                         }
                         Text("${p.songs.size} songs", color = Color.Gray, fontSize = 12.sp)
                     }
-                    IconButton(onClick = { vm.deletePlaylist(p) }) {
-                        Icon(Icons.Default.Delete, null, tint = Color.Gray)
+                    IconButton(onClick = { 
+                        vm.playlistToManage.value = p
+                        vm.isPlaylistMenuVisible.value = true 
+                    }) {
+                        Icon(Icons.Default.MoreVert, null, tint = textColor)
                     }
                 }
             }
@@ -320,11 +521,18 @@ fun PlaylistListView(vm: MusicViewModel) {
                 TextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Name") },
+                    label = { Text("Name", color = JungleGreen) },
                     singleLine = true,
                     colors = TextFieldDefaults.colors(
-                        focusedTextColor = AppDesign.getTextColor(vm.darkMode.value),
-                        unfocusedTextColor = AppDesign.getTextColor(vm.darkMode.value)
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedContainerColor = AppDesign.backgroundColor,
+                        unfocusedContainerColor = AppDesign.backgroundColor,
+                        cursorColor = JungleGreen,
+                        focusedIndicatorColor = JungleGreen,
+                        unfocusedIndicatorColor = Color.Gray,
+                        focusedLabelColor = JungleGreen,
+                        unfocusedLabelColor = Color.Gray
                     )
                 )
             },
@@ -345,32 +553,37 @@ fun CategoryCard(
     icon: ImageVector,
     vm: MusicViewModel,
     isDragging: Boolean = false,
+    isTarget: Boolean = false,
     onLongClick: () -> Unit,
     onClick: () -> Unit
 ) {
-    Card(
+    val backgroundColor = when {
+        isDragging -> AppDesign.accentColor.copy(alpha = 0.7f)
+        isTarget -> JungleGreen.copy(alpha = 0.3f)
+        else -> AppDesign.secondaryColor
+    }
+
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .height(120.dp)
+            .height(130.dp)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick
             ),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isDragging) AppDesign.accentColor.copy(alpha = 0.5f) else AppDesign.secondaryColor
-        ),
-        shape = RoundedCornerShape(16.dp)
+        color = backgroundColor,
+        shape = RoundedCornerShape(20.dp),
+        shadowElevation = if (isDragging) 12.dp else 2.dp
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             // Playing indicator for Folders
             if (vm.playingFolderName.value != null && title == Res.folders) {
-                Box(
-                    modifier = Modifier
-                        .padding(8.dp)
-                        .size(8.dp)
-                        .background(JungleGreen, CircleShape)
-                        .align(Alignment.TopEnd)
-                )
+                Row(
+                    modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    NowPlayingAnimation(barHeight = 10.dp, color = JungleGreen)
+                }
             }
 
             Column(
@@ -378,13 +591,19 @@ fun CategoryCard(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                Icon(icon, null, tint = if (isDragging) Color.White else AppDesign.iconColor, modifier = Modifier.size(36.dp))
-                Spacer(Modifier.height(8.dp))
+                Icon(
+                    icon, 
+                    null, 
+                    tint = if (isDragging) Color.White else AppDesign.iconColor, 
+                    modifier = Modifier.size(32.dp)
+                )
+                Spacer(Modifier.height(10.dp))
                 Text(
                     title,
                     color = AppDesign.textColorPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.3.sp
                 )
             }
         }
@@ -404,14 +623,14 @@ fun OptionItem(text: String, icon: ImageVector, isDark: Boolean, onClick: () -> 
 }
 
 @Composable
-fun ModesListView(vm: MusicViewModel) {
+fun ModesListView(vm: MusicViewModel, isWide: Boolean = false) {
     val isDark = vm.darkMode.value
     val bgColor = AppDesign.getBackgroundColor(isDark)
     val textColor = AppDesign.getTextColor(isDark)
     var reorderFromIndex by remember { mutableStateOf<Int?>(null) }
 
     Column(modifier = Modifier.fillMaxSize().background(bgColor)) {
-        Header("Modes", vm, onBack = { vm.currentLibraryView.value = "CATEGORIES" })
+        Header("Modes", vm, onBack = if (isWide) null else { { vm.currentLibraryView.value = "CATEGORIES" } })
         LazyColumn {
             itemsIndexed(vm.modesOrder) { index, modeKey ->
                 val isDragging = reorderFromIndex == index
@@ -429,22 +648,6 @@ fun ModesListView(vm: MusicViewModel) {
                                     reorderFromIndex = null
                                 } else {
                                     vm.setCookingMode(it)
-                                }
-                            },
-                            onLongClick = { reorderFromIndex = index },
-                            textColor = textColor
-                        )
-                        "Gym" -> ModeItem(
-                            title = "Gym Mode",
-                            subtitle = "High Energy & Bass Boost",
-                            icon = Icons.Default.FitnessCenter,
-                            isActive = vm.isGymModeActive.value,
-                            onCheckedChange = { 
-                                if (reorderFromIndex != null) {
-                                    vm.swapModes(reorderFromIndex!!, index)
-                                    reorderFromIndex = null
-                                } else {
-                                    vm.setGymMode(it)
                                 }
                             },
                             onLongClick = { reorderFromIndex = index },
@@ -535,45 +738,41 @@ fun ModeItem(
 }
 
 @Composable
-fun ArchivedSongsView(vm: MusicViewModel) {
+fun ArchivedSongsView(vm: MusicViewModel, isWide: Boolean = false) {
     val isDark = vm.darkMode.value
     val bgColor = AppDesign.getBackgroundColor(isDark)
-    val textColor = AppDesign.getTextColor(isDark)
     
-    // We access the master list via a trick or by exposing it in common
-    // For now, let's just use the current archived IDs
-    val archivedSongs = remember(vm.archivedSongIds.size, vm.filteredSongs.size) {
-        // This is a bit tricky because filteredSongs doesn't have archived ones.
-        // We'll need to wait for a full scan or keep a master list.
-        // I added 'allSongsMasterList' to Android VM, but let's make it work.
-        emptyList<Song>() // Placeholder
+    val archivedSongs = remember(vm.archivedSongIds.size) {
+        vm.getArchivedSongs()
     }
     
     Column(modifier = Modifier.fillMaxSize().background(bgColor)) {
-        Header("Archived Songs", vm, onBack = { vm.currentLibraryView.value = "CATEGORIES" })
+        Header("Archived Songs", vm, onBack = if (isWide) null else { { vm.currentLibraryView.value = "CATEGORIES" } })
         
         Text(
-            "These songs are hidden from your main library. Long press to restore them.",
+            "These songs are hidden from your main library. Long press to options or click to play.",
             color = Color.Gray,
             fontSize = 12.sp,
             modifier = Modifier.padding(16.dp)
         )
         
-        // Since the user wants to see them, I will implement a way to show them
-        // by modifying the ViewModel to not filter them if we are in this view.
-        // But for simplicity, let's show a message if empty.
-        if (vm.archivedSongIds.isEmpty()) {
+        if (archivedSongs.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("No archived songs", color = Color.Gray)
             }
         } else {
-            // We'll list them here in the next update once we expose the master list.
+            SongListView(
+                vm = vm,
+                songs = archivedSongs,
+                title = "Archived",
+                onBack = { vm.currentLibraryView.value = "CATEGORIES" }
+            )
         }
     }
 }
 
 @Composable
-fun ArtistListView(vm: MusicViewModel) {
+fun ArtistListView(vm: MusicViewModel, isWide: Boolean = false) {
     val isDark = vm.darkMode.value
     val bgColor = AppDesign.getBackgroundColor(isDark)
     val textColor = AppDesign.getTextColor(isDark)
@@ -585,9 +784,7 @@ fun ArtistListView(vm: MusicViewModel) {
     }
 
     Column(modifier = Modifier.fillMaxSize().background(bgColor)) {
-        Header("Artists", vm) {
-            vm.currentLibraryView.value = "CATEGORIES"
-        }
+        Header("Artists", vm, onBack = if (isWide) null else { { vm.currentLibraryView.value = "CATEGORIES" } })
         
         SearchBar(searchQuery, { searchQuery = it }, "Search artists...")
 
@@ -629,7 +826,7 @@ fun ArtistListView(vm: MusicViewModel) {
 }
 
 @Composable
-fun AlbumListView(vm: MusicViewModel) {
+fun AlbumListView(vm: MusicViewModel, isWide: Boolean = false) {
     val isDark = vm.darkMode.value
     val bgColor = AppDesign.getBackgroundColor(isDark)
     val textColor = AppDesign.getTextColor(isDark)
@@ -641,7 +838,7 @@ fun AlbumListView(vm: MusicViewModel) {
     }
 
     Column(modifier = Modifier.fillMaxSize().background(bgColor)) {
-        Header("Albums", vm, onBack = { vm.currentLibraryView.value = "CATEGORIES" })
+        Header("Albums", vm, onBack = if (isWide) null else { { vm.currentLibraryView.value = "CATEGORIES" } })
         
         SearchBar(searchQuery, { searchQuery = it }, "Search albums...")
 
@@ -676,6 +873,7 @@ fun AlbumListView(vm: MusicViewModel) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FolderView(
     vm: MusicViewModel,
@@ -693,28 +891,70 @@ fun FolderView(
 
     if (vm.currentFolderView.value == "LIST") {
         var showCreateFolder by remember { mutableStateOf(false) }
+        var reorderFromIndex by remember { mutableStateOf<Int?>(null) }
         
         Column(modifier = Modifier.fillMaxSize().background(bgColor)) {
             // Header removed as per user request
             
             SearchBar(searchQuery, { searchQuery = it }, "Search folders...")
+            
+            // ... buttons ...
 
-            Button(
-                onClick = { showCreateFolder = true },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = JungleGreen)
-            ) {
-                Icon(Icons.Default.CreateNewFolder, null)
-                Spacer(Modifier.width(8.dp))
-                Text("Create New Folder")
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Button(
+                    onClick = { vm.pickFolderAndScan() },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = JungleGreen)
+                ) {
+                    Icon(Icons.Default.FolderOpen, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Add Folder from Computer")
+                }
+                
+                Spacer(Modifier.height(8.dp))
+                
+                Button(
+                    onClick = { showCreateFolder = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = JungleGreen.copy(alpha = 0.7f))
+                ) {
+                    Icon(Icons.Default.CreateNewFolder, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("New Folder")
+                }
             }
 
             LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 80.dp)) {
-                items(filteredFolders) { f ->
+                itemsIndexed(filteredFolders) { index, f ->
+                    val isDragging = reorderFromIndex == index
+                    val isTarget = reorderFromIndex != null && reorderFromIndex != index
+                    
                     Row(
-                        modifier = Modifier.fillMaxWidth().clickable {
-                            vm.selectedFolder.value = f; vm.currentFolderView.value = "DETAIL"
-                        }.padding(16.dp), verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .combinedClickable(
+                                onClick = {
+                                    if (reorderFromIndex != null) {
+                                        if (reorderFromIndex != index) {
+                                            vm.swapFolders(reorderFromIndex!!, index)
+                                        }
+                                        reorderFromIndex = null
+                                    } else {
+                                        vm.selectedFolder.value = f
+                                        vm.currentFolderView.value = "DETAIL"
+                                    }
+                                },
+                                onLongClick = { reorderFromIndex = index }
+                            )
+                            .background(
+                                when {
+                                    isDragging -> AppDesign.accentColor.copy(alpha = 0.3f)
+                                    isTarget -> JungleGreen.copy(alpha = 0.1f)
+                                    else -> Color.Transparent
+                                }
+                            )
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(vm.getFolderIcon(f), null, tint = AppDesign.folderIconColor, modifier = Modifier.size(48.dp))
                         Spacer(Modifier.width(16.dp))
@@ -751,10 +991,13 @@ fun FolderView(
                         placeholder = { Text("Folder Name", color = Color.Gray) },
                         singleLine = true,
                         colors = TextFieldDefaults.colors(
-                            focusedTextColor = textColor,
-                            unfocusedTextColor = textColor,
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedContainerColor = AppDesign.backgroundColor,
+                            unfocusedContainerColor = AppDesign.backgroundColor,
+                            cursorColor = JungleGreen,
+                            focusedIndicatorColor = JungleGreen,
+                            unfocusedIndicatorColor = Color.Gray
                         )
                     )
                 },
@@ -829,7 +1072,7 @@ fun SongListView(
     isFolder: Boolean = false,
     hasSort: Boolean = false,
     onEdit: ((Song) -> Unit)? = null,
-    onBack: () -> Unit
+    onBack: (() -> Unit)? = null
 ) {
     val isDark = vm.darkMode.value
     val bgColor = AppDesign.getBackgroundColor(isDark)
@@ -842,6 +1085,17 @@ fun SongListView(
     val filteredSongs = remember(songs, searchQuery) {
         if (searchQuery.isEmpty()) songs
         else songs.filter { it.title.fuzzyMatches(searchQuery) || it.artist.fuzzyMatches(searchQuery) }
+    }
+
+    // Търсим предложения за плейлиста
+    LaunchedEffect(title, songs.size) {
+        if (isPlaylist && songs.isNotEmpty()) {
+            val playlistObj = vm.playlists.find { it.name == title } ?: Playlist(name = title, songs = songs)
+            vm.fetchSuggestionsForPlaylist(playlistObj)
+        } else {
+            vm.playlistSuggestions.clear()
+            vm.isSuggestionsLoading.value = false
+        }
     }
 
     LaunchedEffect(vm.scrollToSongId.value) {
@@ -916,7 +1170,11 @@ fun SongListView(
             state = lazyListState
         ) {
             items(filteredSongs) { s ->
-                val isCur = s.id == vm.currentSong.value?.id
+                val isCur = s.id == vm.currentSong.value?.id && (
+                    (isFolder && vm.playingFolderName.value == title) ||
+                    (isPlaylist && vm.playingSource.value == title) ||
+                    (!isFolder && !isPlaylist && vm.playingSource.value == title)
+                )
                 val isSelected = selectedIds.contains(s.id)
                 Row(
                     modifier = Modifier.fillMaxWidth().combinedClickable(
@@ -924,8 +1182,20 @@ fun SongListView(
                             if (selectedIds.isNotEmpty()) {
                                 selectedIds = if (isSelected) selectedIds - s.id else selectedIds + s.id
                             } else {
-                                if (vm.currentSong.value?.id == s.id) vm.isNowPlayingFull.value = true
-                                else vm.playSong(s, filteredSongs, sourceName = if (isFolder) null else title, folderName = if (isFolder) title else null)
+                                if (isFolder) {
+                                    // In Folders, click just shows song details or does nothing as per request "just see folders"
+                                    // But usually we want to see the song. Let's make it not PLAY in folders if user wants playback only in library.
+                                    // For now, let's keep it but distinguish that Library is for playback.
+                                    vm.playSong(s, filteredSongs, sourceName = null, folderName = title)
+                                    vm.isNowPlayingFull.value = true
+                                } else {
+                                    if (vm.currentSong.value?.id == s.id) {
+                                        vm.isNowPlayingFull.value = true
+                                    } else {
+                                        vm.playSong(s, filteredSongs, sourceName = title, folderName = null)
+                                        vm.isNowPlayingFull.value = true 
+                                    }
+                                }
                             }
                         },
                         onLongClick = { 
@@ -954,30 +1224,37 @@ fun SongListView(
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(s.title, color = if (isCur) JungleGreen else textColor, fontSize = 16.sp, maxLines = 1, fontWeight = if (isCur) FontWeight.Black else FontWeight.Bold)
+                            Text(
+                                s.title, 
+                                color = if (isCur) JungleGreen else textColor, 
+                                fontSize = 17.sp, 
+                                maxLines = 1, 
+                                fontWeight = if (isCur) FontWeight.Black else FontWeight.Bold,
+                                overflow = TextOverflow.Ellipsis
+                            )
                             if (isCur) {
                                 Spacer(Modifier.width(8.dp))
                                 NowPlayingAnimation(barHeight = 14.dp)
                             }
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
                             val ext = s.path.substringAfterLast('.', "").uppercase()
                             if (ext.isNotEmpty() && ext.length <= 4) {
                                 Surface(
-                                    color = JungleGreen.copy(alpha = 0.1f),
+                                    color = JungleGreen.copy(alpha = 0.12f),
                                     shape = RoundedCornerShape(4.dp),
                                     modifier = Modifier.padding(end = 6.dp)
                                 ) {
                                     Text(
                                         text = if (ext == "MP3" || ext == "M4A" || ext == "WAV") ext else "HQ",
                                         color = JungleGreen,
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Black,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                     )
                                 }
                             }
-                            Text(s.artist, color = Color.Gray, fontSize = 12.sp, maxLines = 1)
+                            Text(s.artist, color = Color.Gray, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     IconButton(onClick = { vm.toggleFavorite(s) }) {
@@ -985,6 +1262,97 @@ fun SongListView(
                     }
                     IconButton(onClick = { showSongOptions = s }) {
                         Icon(Icons.Default.MoreVert, null, tint = Color.Gray)
+                    }
+                }
+            }
+
+            // --- Spotify-like Suggestions Section ---
+            if (isPlaylist) {
+                item {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            "Recommended for you",
+                            color = JungleGreen,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.padding(bottom = 12.dp)
+                        )
+                        
+                        if (vm.isSuggestionsLoading.value && vm.playlistSuggestions.isEmpty()) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = JungleGreen, strokeWidth = 2.dp)
+                                Spacer(Modifier.width(12.dp))
+                                Text("Finding similar songs...", color = Color.Gray, fontSize = 14.sp)
+                            }
+                        } else if (vm.playlistSuggestions.isEmpty() && !vm.isSuggestionsLoading.value) {
+                            Text(
+                                if (songs.size < 3) "Add more songs to get better recommendations" 
+                                else "No recommendations found. Try adding a different song.", 
+                                color = Color.Gray, 
+                                fontSize = 12.sp
+                            )
+                        }
+                        
+                        // Horizontal scroll of suggestions
+                        if (vm.playlistSuggestions.isNotEmpty()) {
+                            androidx.compose.foundation.lazy.LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            items(vm.playlistSuggestions.size) { index ->
+                                val suggestion = vm.playlistSuggestions[index]
+                                Column(
+                                    modifier = Modifier.width(140.dp).clickable {
+                                        // Play suggestion immediately
+                                        vm.playSong(suggestion, vm.playlistSuggestions.toList(), "Recommendations")
+                                    },
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.size(120.dp),
+                                        shadowElevation = 4.dp
+                                    ) {
+                                        PlatformCircularImage(
+                                            uri = suggestion.customArt,
+                                            fallbackIcon = Icons.Default.MusicNote,
+                                            size = 120,
+                                            isCircular = false
+                                        )
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(
+                                        suggestion.title,
+                                        color = textColor,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        suggestion.artist,
+                                        color = Color.Gray,
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    
+                                    // Add to playlist button
+                                    TextButton(
+                                        onClick = {
+                                            val playlist = vm.playlists.find { it.name == title }
+                                            if (playlist != null) {
+                                                vm.addSongToPlaylist(suggestion, playlist)
+                                            }
+                                        },
+                                        modifier = Modifier.height(30.dp)
+                                    ) {
+                                        Icon(Icons.Default.Add, null, tint = JungleGreen, modifier = Modifier.size(16.dp))
+                                        Text(" ADD", color = JungleGreen, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1012,6 +1380,14 @@ fun SongListView(
                         vm.isShareDialogVisible.value = true
                         showSongOptions = null
                     }
+                    OptionItem("Archive", Icons.Default.Archive, isDark) {
+                        if (vm.archivedSongIds.contains(song.id)) {
+                            vm.unarchiveSong(song)
+                        } else {
+                            vm.archiveSong(song)
+                        }
+                        showSongOptions = null
+                    }
                     OptionItem("Delete", Icons.Default.Delete, isDark) {
                         vm.deleteSong(song)
                         showSongOptions = null
@@ -1021,6 +1397,7 @@ fun SongListView(
             confirmButton = {}
         )
     }
+}
 }
 
 @Composable

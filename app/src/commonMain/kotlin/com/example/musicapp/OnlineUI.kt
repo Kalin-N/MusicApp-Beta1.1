@@ -28,7 +28,7 @@ fun OnlineSearchView(vm: MusicViewModel) {
     val textColor = AppDesign.getTextColor(isDark)
 
     Column(modifier = Modifier.fillMaxSize().background(bgColor)) {
-        Header(Res.online_music, vm) { vm.currentLibraryView.value = "CATEGORIES" }
+        Header(Res.online_music, vm, onBack = { vm.currentLibraryView.value = "CATEGORIES" })
         
         TextField(
             value = searchQuery,
@@ -78,7 +78,10 @@ fun OnlineSearchView(vm: MusicViewModel) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { vm.playSong(song, vm.onlineSongs, sourceName = "Online Results") }
+                            .clickable { 
+                                vm.playSong(song, vm.onlineSongs, sourceName = "Online Results")
+                                vm.isNowPlayingFull.value = true // Отваряме екрана веднага
+                            }
                             .padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {

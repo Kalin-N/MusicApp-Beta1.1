@@ -1,14 +1,13 @@
 package com.example.musicapp
 
 import androidx.compose.animation.*
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -20,532 +19,221 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 
 @Composable
-fun NowPlayingFullView(vm: MusicViewModel) {
+fun AdaptiveMiniPlayer(vm: MusicViewModel) {
+    if (!vm.isAdaptivePlayerEnabled.value) return
+    
     val song = vm.currentSong.value ?: return
-    val isDark = vm.darkMode.value
-    val bgColor = AppDesign.getBackgroundColor(isDark)
-    val textColor = AppDesign.getTextColor(isDark)
-    var dragOffset by remember { mutableStateOf(0f) }
-    var verticalDragOffset by remember { mutableStateOf(0f) }
-    var showFullPlayerOptions by remember { mutableStateOf(false) }
-    var showVolumeControl by remember { mutableStateOf(false) }
-    var isTitleExpanded by remember { mutableStateOf(false) }
+    
+    // АДАПТИВНА ЛОГИКА (Само за плаващия режим)
+    var offset by vm.miniPlayerOffset
+    var targetWidth by vm.miniPlayerWidth
+    val animatedWidth by animateDpAsState(targetWidth.dp)
 
-    Box(modifier = Modifier
-        .fillMaxSize()
-        .background(bgColor)
-    ) {
-        // Blurred background artwork
-        Box(modifier = Modifier.fillMaxSize()) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                PlatformCircularImage(
-                    uri = song.customArt,
-                    fallbackIcon = Icons.Default.MusicNote,
-                    size = 1000,
-                    isCircular = false,
-                    songUriForFallback = song.uri
+    Box(
+        modifier = Modifier
+            .offset { IntOffset(offset.first.roundToInt(), offset.second.roundToInt()) }
+            .width(animatedWidth)
+            .height(160.dp)
+            .shadow(20.dp, RoundedCornerShape(28.dp))
+            .clip(RoundedCornerShape(28.dp))
+            .background(Color.Black)
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        offset = Pair(offset.first + dragAmount.x, offset.second + dragAmount.y)
+                    },
+                    onDragEnd = {
+                        val x = offset.first
+                        val y = offset.second
+                        
+                        if (y > 400f && x < 250f) {
+                            targetWidth = 340f
+                            offset = Pair(20f, 600f)
+                        } else {
+                            targetWidth = 280f
+                        }
+                        
+                        vm.saveMiniPlayerPosition(offset.first, offset.second)
+                        vm.saveMiniPlayerWidth(targetWidth)
+                    }
                 )
             }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(bgColor.copy(alpha = 0.7f))
-                    .blur(60.dp)
+    ) {
+        MiniPlayerContent(vm, onClose = { vm.saveAdaptivePlayerEnabled(false) })
+    }
+}
+
+@Composable
+fun MiniPlayerContent(vm: MusicViewModel, onClose: (() -> Unit)? = null) {
+    val song = vm.currentSong.value ?: return
+    val dur = vm.playerDuration.value.coerceAtLeast(1f)
+    val textColor = Color.White
+
+    var sliderPos by remember(song) { mutableStateOf(vm.playerPosition.value) }
+    val isDragging = remember { mutableStateOf(false) }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Плътен фон, който не пропуска нещата отзад, но запазва лек блясък
+        Box(modifier = Modifier.fillMaxSize().background(Color(0xFF121212).copy(alpha = 0.95f)))
+        
+        // Твоят оригинален дизайн с динамичен фон (вече върху плътна основа)
+        Box(modifier = Modifier.fillMaxSize().blur(15.dp).graphicsLayer(alpha = 0.4f)) {
+            PlatformCircularImage(
+                uri = song.customArt,
+                fallbackIcon = Icons.Default.MusicNote,
+                size = 600,
+                isCircular = false,
+                songUriForFallback = song.uri
             )
         }
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceEvenly
         ) {
+            // Бутон за затваряне (X) - показва се само ако е подаден callback
+            if (onClose != null) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    IconButton(onClick = onClose, modifier = Modifier.size(20.dp)) {
+                        Icon(Icons.Default.Close, null, tint = Color.White.copy(alpha = 0.5f), modifier = Modifier.size(14.dp))
+                    }
+                }
+            }
+
             Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .pointerInput(Unit) {
-                        detectDragGestures(
-                            onDragEnd = {
-                                if (verticalDragOffset > 150) vm.isNowPlayingFull.value = false
-                                verticalDragOffset = 0f
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                verticalDragOffset += dragAmount.y
-                            }
-                        )
-                    },
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = { 
-                    vm.isNowPlayingFull.value = false
-                }) {
-                    Icon(
-                        Icons.Default.KeyboardArrowDown,
-                        null,
-                        tint = textColor,
-                        modifier = Modifier.size(32.dp)
-                    )
-                }
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = { vm.navigateToPlayingSource() }) {
-                    Icon(Icons.Default.Explore, "Go to source", tint = JungleGreen)
-                }
-                IconButton(onClick = { vm.isHistoryVisible.value = true }) {
-                    Icon(Icons.Default.History, "History", tint = textColor)
-                }
-                /*
-                IconButton(onClick = { vm.isQueueVisible.value = true }) {
-                    Icon(Icons.Default.PlaylistPlay, "Queue", tint = textColor)
-                }
-                */
-
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    IconButton(onClick = { 
-                        showFullPlayerOptions = true
-                    }) {
-                        Icon(Icons.Default.MoreVert, null, tint = textColor)
-                    }
-                    Box {
-                        IconButton(onClick = { showVolumeControl = !showVolumeControl }) {
-                            Icon(
-                                if (vm.volume.value > 0.6f) Icons.AutoMirrored.Filled.VolumeUp 
-                                else if (vm.volume.value > 0.1f) Icons.AutoMirrored.Filled.VolumeDown 
-                                else Icons.AutoMirrored.Filled.VolumeMute,
-                                null,
-                                tint = if (showVolumeControl) JungleGreen else textColor
-                            )
-                        }
-                        
-                        DropdownMenu(
-                            expanded = showVolumeControl,
-                            onDismissRequest = { showVolumeControl = false },
-                            modifier = Modifier.width(60.dp).background(AppDesign.getSurfaceColor(isDark))
-                        ) {
-                            Column(
-                                modifier = Modifier.height(200.dp).padding(vertical = 16.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Slider(
-                                    value = vm.volume.value,
-                                    onValueChange = { vm.setVolume(it) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .graphicsLayer {
-                                            rotationZ = -90f
-                                            transformOrigin = TransformOrigin(0.5f, 0.5f)
-                                        }
-                                        .width(180.dp),
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = JungleGreen,
-                                        activeTrackColor = JungleGreen,
-                                        inactiveTrackColor = Color.Gray.copy(alpha = 0.3f)
-                                    )
-                                )
-                                Spacer(Modifier.height(16.dp))
-                                Text(
-                                    "${(vm.volume.value * 100).toInt()}%",
-                                    color = textColor,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                    .weight(1f, fill = false)
+                    .clickable { 
+                        vm.isNowPlayingFull.value = true 
+                        if (vm.isDesktop) {
+                            vm.saveAdaptivePlayerEnabled(false)
                         }
                     }
-                }
-            }
-
-            if (showFullPlayerOptions) {
-                AlertDialog(
-                    onDismissRequest = { showFullPlayerOptions = false },
-                    containerColor = AppDesign.getSurfaceColor(isDark),
-                    title = { Text(song.title, color = textColor, maxLines = 1) },
-                    text = {
-                        Column {
-                            OptionItem("Add to/Remove from Playlist", Icons.AutoMirrored.Filled.PlaylistAdd, isDark) {
-                                vm.songToAddToPlaylist.value = song
-                                showFullPlayerOptions = false
-                            }
-                            OptionItem("Edit", Icons.Default.Edit, isDark) {
-                                vm.songToEdit.value = song
-                                showFullPlayerOptions = false
-                            }
-                            OptionItem("Share", Icons.Default.Share, isDark) {
-                                vm.songToShare.value = song
-                                vm.isShareDialogVisible.value = true
-                                showFullPlayerOptions = false
-                            }
-                            OptionItem("Delete", Icons.Default.Delete, isDark) {
-                                vm.deleteSong(song)
-                                showFullPlayerOptions = false
-                                vm.isNowPlayingFull.value = false
-                            }
-                        }
-                    },
-                    confirmButton = {}
-                )
-            }
-
-            Spacer(Modifier.height(32.dp))
-
-            // Area 2: Cover Art (Swipe left/right only)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .aspectRatio(1f)
-                    .pointerInput(Unit) {
-                        detectDragGestures(
-                            onDragEnd = {
-                                if (dragOffset > 100) vm.previousSong()
-                                else if (dragOffset < -100) vm.nextSong()
-                                dragOffset = 0f
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                dragOffset += dragAmount.x
-                            }
-                        )
-                    },
-                contentAlignment = Alignment.Center
             ) {
-                /* 
-                // Background Visualizer (Hidden for now)
-                BackgroundVisualizer(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(vertical = 20.dp),
-                    color = JungleGreen,
-                    opacity = 0.6f,
-                    barCount = 60,
-                    data = vm.visualizerData
-                )
-                */
-                
-                // The Album Art
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize() // Fill the available space
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(AppDesign.secondaryColor)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.size(50.dp),
+                    shadowElevation = 8.dp,
+                    color = Color.Black.copy(alpha = 0.2f)
                 ) {
                     PlatformCircularImage(
                         uri = song.customArt,
                         fallbackIcon = Icons.Default.MusicNote,
-                        size = 350,
+                        size = 80,
                         isCircular = false,
                         songUriForFallback = song.uri
                     )
                 }
-            }
-
-            // Area 3: Info & Controls (Swipe up for Lyrics)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .pointerInput(Unit) {
-                        detectDragGestures(
-                            onDragEnd = {
-                                if (verticalDragOffset < -150) {
-                                    vm.fetchLyrics(song)
-                                    vm.isLyricsVisible.value = true
-                                }
-                                verticalDragOffset = 0f
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                verticalDragOffset += dragAmount.y
-                            }
-                        )
-                    },
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            song.title,
-                            color = textColor,
-                            fontSize = if (isTitleExpanded) 20.sp else 24.sp,
-                            fontWeight = FontWeight.Black,
-                            maxLines = if (isTitleExpanded) 5 else 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.clickable { isTitleExpanded = !isTitleExpanded }
-                        )
-                        Text(
-                            song.artist + if (song.album.isNotEmpty()) ", ${song.album}" else "",
-                            color = JungleGreen,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = if (isTitleExpanded) 3 else 1,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.clickable { isTitleExpanded = !isTitleExpanded }
-                        )
-                    }
-                    
-                    IconButton(onClick = { vm.toggleFavorite(song) }) {
-                        Icon(
-                            if (vm.isSongFavorite(song)) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                            null,
-                            tint = if (vm.isSongFavorite(song)) JungleGreen else textColor.copy(alpha = 0.7f),
-                            modifier = Modifier.size(32.dp)
-                        )
-                    }
-                }
-
-                Spacer(Modifier.weight(1f))
-
-                // Progress
-                val dur = vm.playerDuration.value.coerceAtLeast(1f)
-                Slider(
-                    value = vm.playerPosition.value.coerceIn(0f, dur),
-                    onValueChange = { vm.seekTo(it) },
-                    valueRange = 0f..dur,
-                    colors = SliderDefaults.colors(
-                        thumbColor = Color.White,
-                        activeTrackColor = JungleGreen,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.2f)
-                    ),
-                    modifier = Modifier.padding(horizontal = 8.dp)
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        platformFormatTime(vm.playerPosition.value.toLong()),
-                        color = Color.Gray,
-                        fontSize = 12.sp
+                        song.title, 
+                        color = textColor, 
+                        fontSize = 14.sp, 
+                        fontWeight = FontWeight.Black, 
+                        maxLines = 1, 
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Text(platformFormatTime(dur.toLong()), color = Color.Gray, fontSize = 12.sp)
-                }
-
-                Spacer(Modifier.height(32.dp))
-
-                // Controls
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = { vm.toggleShuffle() }) {
-                        Icon(
-                            Icons.Default.Shuffle,
-                            null,
-                            tint = if (vm.isShuffle.value) JungleGreen else Color.Gray,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                    IconButton(onClick = { vm.previousSong() }) {
-                        Icon(
-                            Icons.Default.SkipPrevious,
-                            null,
-                            tint = textColor,
-                            modifier = Modifier.size(40.dp)
-                        )
-                    }
-                    IconButton(onClick = { vm.togglePlayPause() }) {
-                        Icon(
-                            if (vm.isPlaying.value) Icons.Default.PauseCircleFilled else Icons.Default.PlayCircleFilled,
-                            null,
-                            tint = JungleGreen,
-                            modifier = Modifier.size(72.dp)
-                        )
-                    }
-                    IconButton(onClick = { vm.nextSong() }) {
-                        Icon(
-                            Icons.Default.SkipNext,
-                            null,
-                            tint = textColor,
-                            modifier = Modifier.size(40.dp)
-                        )
-                    }
-                    IconButton(onClick = { vm.toggleRepeatMode() }) {
-                        Icon(
-                            when(vm.repeatMode.value) {
-                                "ONE" -> Icons.Default.RepeatOne
-                                "ALL" -> Icons.Default.Repeat
-                                else -> Icons.Default.Repeat
-                            },
-                            null,
-                            tint = if (vm.repeatMode.value != "OFF") JungleGreen else Color.Gray,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                }
-                
-                Spacer(Modifier.height(32.dp))
-                
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(onClick = { vm.isEqDialogVisible.value = true }) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Tune, null, tint = JungleGreen, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Audio FX", color = Color.Gray, fontSize = 12.sp)
-                        }
-                    }
-                    Spacer(Modifier.width(24.dp))
-                    TextButton(onClick = { vm.isSleepTimerDialogVisible.value = true }) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.AccessTime, null, tint = Color.Gray, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (vm.isSleepTimerActive.value) vm.sleepTimerRemaining.value else "30 min", color = Color.Gray, fontSize = 12.sp)
-                        }
-                    }
-
-                    // Next Song Preview (Right of Sleep Timer) - IT'S COOL, KEEPING IT!
-                    val nextSong = remember(song, vm.currentQueue.size, vm.isShuffle.value, vm.repeatMode.value) {
-                        val idx = vm.currentQueue.indexOfFirst { it.id == song.id }
-                        if (idx != -1 && idx < vm.currentQueue.size - 1) {
-                            vm.currentQueue[idx + 1]
-                        } else if (vm.repeatMode.value == "ALL" && vm.currentQueue.isNotEmpty()) {
-                            vm.currentQueue[0]
-                        } else null
-                    }
-
-                    if (nextSong != null) {
-                        Spacer(Modifier.width(24.dp))
-                        Column(
-                            modifier = Modifier.widthIn(max = 100.dp),
-                            horizontalAlignment = Alignment.Start
-                        ) {
-                            Text("NEXT", color = JungleGreen, fontSize = 9.sp, fontWeight = FontWeight.Black)
-                            Text(
-                                nextSong.title, 
-                                color = Color.Gray, 
-                                fontSize = 11.sp, 
-                                maxLines = 1, 
-                                overflow = TextOverflow.Ellipsis,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
+                    Text(
+                        song.artist, 
+                        color = textColor.copy(alpha = 0.7f), 
+                        fontSize = 11.sp, 
+                        maxLines = 1, 
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
-            Spacer(Modifier.height(24.dp))
-        }
 
-        /*
-        // Queue Overlay (Hidden for now due to bugs)
-        AnimatedVisibility(
-            visible = vm.isQueueVisible.value,
-            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
-        ) {
-            Box(modifier = Modifier.fillMaxSize().background(bgColor.copy(alpha = 0.95f)).padding(24.dp)) {
-                Column {
-                    Spacer(Modifier.height(48.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Up Next", color = JungleGreen, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        IconButton(onClick = { vm.isQueueVisible.value = false }) {
-                            Icon(Icons.Default.Close, null, tint = textColor)
-                        }
-                    }
-                    Spacer(Modifier.height(24.dp))
-                    val lazyListState = androidx.compose.foundation.lazy.rememberLazyListState()
-                    
-                    // Auto-scroll to current song when menu opens
-                    LaunchedEffect(vm.isQueueVisible.value) {
-                        if (vm.isQueueVisible.value) {
-                            val idx = vm.currentQueue.indexOfFirst { it.id == vm.currentSong.value?.id }
-                            if (idx != -1) lazyListState.animateScrollToItem(idx)
-                        }
-                    }
+            Slider(
+                value = if (isDragging.value) sliderPos else vm.playerPosition.value.coerceIn(0f, dur),
+                onValueChange = { 
+                    isDragging.value = true
+                    sliderPos = it 
+                },
+                onValueChangeFinished = {
+                    isDragging.value = false
+                    vm.seekTo(sliderPos)
+                },
+                valueRange = 0f..dur,
+                colors = SliderDefaults.colors(
+                    thumbColor = Color.White,
+                    activeTrackColor = JungleGreen,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.2f)
+                ),
+                modifier = Modifier.height(16.dp).fillMaxWidth()
+            )
 
-                    LazyColumn(state = lazyListState) {
-                        itemsIndexed(vm.currentQueue, key = { _, s -> "${s.id}_${s.title}" }) { index, qSong ->
-                            val isCurrent = qSong.id == vm.currentSong.value?.id
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { vm.playSong(qSong, vm.currentQueue) }
-                                    .padding(vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("${index + 1}", color = if (isCurrent) JungleGreen else Color.Gray, modifier = Modifier.width(32.dp), fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal)
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        qSong.title, 
-                                        color = if (isCurrent) JungleGreen else textColor, 
-                                        fontSize = 16.sp, 
-                                        maxLines = 1,
-                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                    Text(qSong.artist, color = Color.Gray, fontSize = 12.sp, maxLines = 1)
-                                }
-                                if (isCurrent) {
-                                    Icon(Icons.Default.PlayArrow, null, tint = JungleGreen, modifier = Modifier.size(20.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        */
-
-        // Lyrics Overlay
-        AnimatedVisibility(
-            visible = vm.isLyricsVisible.value,
-            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
-        ) {
-            Box(
-                modifier = Modifier.fillMaxSize().background(bgColor.copy(alpha = 0.95f))
-                    .padding(24.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Lyrics", color = JungleGreen, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        IconButton(onClick = {
-                            vm.isLyricsVisible.value = false
-                        }) { Icon(Icons.Default.Close, null, tint = textColor) }
+                IconButton(onClick = { vm.toggleFavorite(song) }, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        if (vm.isSongFavorite(song)) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        null,
+                        tint = if (vm.isSongFavorite(song)) JungleGreen else textColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                IconButton(onClick = { vm.previousSong() }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.SkipPrevious, null, tint = textColor, modifier = Modifier.size(22.dp))
+                }
+                
+                Surface(
+                    onClick = { vm.togglePlayPause() },
+                    shape = CircleShape,
+                    color = JungleGreen,
+                    modifier = Modifier.size(40.dp),
+                    shadowElevation = 4.dp
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            if (vm.isPlaying.value) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            null,
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp)
+                        )
                     }
-                    Spacer(Modifier.height(24.dp))
-                    if (vm.isLyricsLoading.value) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = JungleGreen) }
-                    } else {
-                        Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                            Text(
-                                vm.currentLyrics.value ?: "No lyrics available.",
-                                color = textColor,
-                                fontSize = 18.sp,
-                                lineHeight = 28.sp,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
+                }
+
+                IconButton(onClick = { vm.nextSong() }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.SkipNext, null, tint = textColor, modifier = Modifier.size(22.dp))
+                }
+
+                IconButton(
+                    onClick = { 
+                        if (vm.songToAddToPlaylist.value == song) vm.songToAddToPlaylist.value = null
+                        else vm.songToAddToPlaylist.value = song 
+                    }, 
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        if (vm.songToAddToPlaylist.value == song) Icons.Default.CheckCircle else Icons.AutoMirrored.Filled.PlaylistAdd, 
+                        null, 
+                        tint = if (vm.songToAddToPlaylist.value == song) JungleGreen else textColor,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }
@@ -553,87 +241,398 @@ fun NowPlayingFullView(vm: MusicViewModel) {
 }
 
 @Composable
-fun PlayerBottomBar(vm: MusicViewModel) {
-    val song = vm.currentSong.value;
-    val dur = vm.playerDuration.value.coerceAtLeast(1f)
+fun NowPlayingFullView(vm: MusicViewModel) {
+    val song = vm.currentSong.value ?: return
     val isDark = vm.darkMode.value
-    val surfaceColor = AppDesign.getSurfaceColor(isDark)
-    val textColor = AppDesign.getTextColor(isDark)
-    var dragOffsetX by remember { mutableStateOf(0f) }
+    val bgColor = AppDesign.getBackgroundColor(isDark)
+    var showFullPlayerOptions by remember { mutableStateOf(false) }
 
-    Column(
-        modifier = Modifier.fillMaxWidth().background(surfaceColor)
-            .pointerInput(Unit) {
-                detectDragGestures(
-                    onDrag = { change, dragAmount ->
-                        change.consume()
-                        dragOffsetX += dragAmount.x
-                        if (dragAmount.y < -15 && song != null) {
-                            vm.isNowPlayingFull.value = true
-                        }
-                    },
-                    onDragEnd = {
-                        if (dragOffsetX > 100) {
-                            vm.previousSong()
-                        } else if (dragOffsetX < -100) {
-                            vm.nextSong()
-                        }
-                        dragOffsetX = 0f
-                    },
-                    onDragCancel = {
-                        dragOffsetX = 0f
-                    }
-                )
-            }
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onTap = { if (song != null) vm.isNowPlayingFull.value = true }
-                )
-            }
-            .padding(bottom = 8.dp)
-    ) {
-        Slider(
-            value = vm.playerPosition.value.coerceIn(0f, dur),
-            onValueChange = { vm.seekTo(it) },
-            valueRange = 0f..dur,
-            colors = SliderDefaults.colors(
-                thumbColor = JungleGreen,
-                activeTrackColor = JungleGreen
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        // Динамичен размит фон от обложката
+        Box(modifier = Modifier.fillMaxSize().blur(100.dp).graphicsLayer(alpha = 0.5f)) {
+            PlatformCircularImage(
+                uri = song.customArt,
+                fallbackIcon = Icons.Default.MusicNote,
+                size = 1000,
+                isCircular = false,
+                songUriForFallback = song.uri
             )
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically
+        }
+        
+        // Тъмен градиент/слой за по-добър контраст
+        Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)))
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            // Горна лента с контроли
+            Row(
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                IconButton(onClick = { vm.isNowPlayingFull.value = false }) {
+                    Icon(Icons.Default.KeyboardArrowDown, null, tint = Color.White, modifier = Modifier.size(32.dp))
+                }
+                
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { vm.navigateToPlayingSource() }) {
+                        Icon(Icons.Default.Explore, null, tint = Color.White.copy(alpha = 0.8f))
+                    }
+                    IconButton(onClick = { vm.isHistoryVisible.value = true }) {
+                        Icon(Icons.Default.History, null, tint = Color.White.copy(alpha = 0.8f))
+                    }
+                    IconButton(onClick = { showFullPlayerOptions = true }) {
+                        Icon(Icons.Default.MoreVert, null, tint = Color.White)
+                    }
+                }
+            }
+
+            // Центрирано съдържание
+            Column(
+                modifier = Modifier.weight(1f).widthIn(max = 500.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                // Обложка
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth(0.85f)
+                        .aspectRatio(1f)
+                        .padding(10.dp),
+                    shape = RoundedCornerShape(28.dp),
+                    shadowElevation = 20.dp,
+                    color = AppDesign.secondaryColor
+                ) {
+                    PlatformCircularImage(
+                        uri = song.customArt,
+                        fallbackIcon = Icons.Default.MusicNote,
+                        size = 400,
+                        isCircular = false,
+                        songUriForFallback = song.uri
+                    )
+                }
+
+                Spacer(Modifier.height(24.dp))
+
+                // Информация за песента
                 Text(
-                    song?.title ?: "No track",
-                    color = textColor,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1
+                    song.title,
+                    color = Color.White,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Black,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+                
+                Spacer(Modifier.height(4.dp))
+                
                 Text(
-                    song?.artist ?: "Unknown artist",
-                    color = Color.Gray,
-                    fontSize = 12.sp,
-                    maxLines = 1
+                    song.artist,
+                    color = AppDesign.accentColor,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+
+                Spacer(Modifier.height(24.dp))
+
+                // Прогрес и контроли
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
+                    val dur = vm.playerDuration.value.coerceAtLeast(1f)
+                    var sliderPos by remember(vm.currentSong.value) { mutableStateOf(vm.playerPosition.value) }
+                    val isDragging = remember { mutableStateOf(false) }
+
+                    Slider(
+                        value = if (isDragging.value) sliderPos else vm.playerPosition.value.coerceIn(0f, dur),
+                        onValueChange = { 
+                            isDragging.value = true
+                            sliderPos = it 
+                        },
+                        onValueChangeFinished = {
+                            isDragging.value = false
+                            vm.seekTo(sliderPos)
+                        },
+                        valueRange = 0f..dur,
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color.White,
+                            activeTrackColor = JungleGreen,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.2f)
+                        )
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(platformFormatTime((if (isDragging.value) sliderPos else vm.playerPosition.value).toLong()), color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
+                        Text(platformFormatTime(dur.toLong()), color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { vm.previousSong() }) {
+                            Icon(Icons.Default.SkipPrevious, null, tint = Color.White, modifier = Modifier.size(42.dp))
+                        }
+                        Spacer(Modifier.width(24.dp))
+                        IconButton(onClick = { vm.togglePlayPause() }) {
+                            Icon(
+                                if (vm.isPlaying.value) Icons.Default.PauseCircleFilled else Icons.Default.PlayCircleFilled,
+                                null,
+                                tint = JungleGreen,
+                                modifier = Modifier.size(80.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(24.dp))
+                        IconButton(onClick = { vm.nextSong() }) {
+                            Icon(Icons.Default.SkipNext, null, tint = Color.White, modifier = Modifier.size(42.dp))
+                        }
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceAround,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { vm.toggleShuffle() }) {
+                            Icon(
+                                Icons.Default.Shuffle, 
+                                null, 
+                                tint = if (vm.isShuffle.value) JungleGreen else Color.White.copy(alpha = 0.5f), 
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+
+                        IconButton(onClick = { vm.isLyricsVisible.value = true }) {
+                            Icon(
+                                Icons.Default.Mic, 
+                                null, 
+                                tint = if (vm.currentLyrics.value != null) JungleGreen else Color.White.copy(alpha = 0.5f), 
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+
+                        IconButton(onClick = { vm.toggleRepeatMode() }) {
+                            Icon(
+                                if (vm.repeatMode.value == "ONE") Icons.Default.RepeatOne else Icons.Default.Repeat,
+                                null,
+                                tint = if (vm.repeatMode.value == "ONE") JungleGreen else Color.White.copy(alpha = 0.5f),
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                }
             }
-            IconButton(onClick = { vm.toggleShuffle() }) {
-                Icon(Icons.Default.Shuffle, null, tint = if (vm.isShuffle.value) JungleGreen else textColor)
+            
+            // Долна лента (EQ)
+            Box(
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                TextButton(onClick = { vm.isEqDialogVisible.value = true }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Tune, null, tint = JungleGreen, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("AUDIO FX", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
-            IconButton(onClick = { vm.previousSong() }) {
-                Icon(Icons.Default.SkipPrevious, null, tint = textColor)
-            }
-            IconButton(onClick = { vm.togglePlayPause() }, enabled = song != null) {
-                Icon(if (vm.isPlaying.value) Icons.Default.Pause else Icons.Default.PlayArrow, null, tint = JungleGreen, modifier = Modifier.size(40.dp))
-            }
-            IconButton(onClick = { vm.nextSong() }) {
-                Icon(Icons.Default.SkipNext, null, tint = textColor)
-            }
+        }
+
+        if (showFullPlayerOptions) {
+            AlertDialog(
+                onDismissRequest = { showFullPlayerOptions = false },
+                containerColor = AppDesign.getSurfaceColor(isDark),
+                title = { Text(song.title, color = Color.White, maxLines = 1) },
+                text = {
+                    Column {
+                        OptionItem("Add to Playlist", Icons.AutoMirrored.Filled.PlaylistAdd, isDark) {
+                            vm.songToAddToPlaylist.value = song
+                            showFullPlayerOptions = false
+                        }
+                        OptionItem("Edit", Icons.Default.Edit, isDark) {
+                            vm.songToEdit.value = song
+                            showFullPlayerOptions = false
+                        }
+                        OptionItem("Archive", Icons.Default.Archive, isDark) {
+                            vm.archiveSong(song)
+                            showFullPlayerOptions = false
+                        }
+                        OptionItem("Delete", Icons.Default.Delete, isDark) {
+                            vm.deleteSong(song)
+                            showFullPlayerOptions = false
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showFullPlayerOptions = false }) {
+                        Text("Close", color = JungleGreen)
+                    }
+                }
+            )
         }
     }
 }
 
+@Composable
+fun PlayerBottomBar(vm: MusicViewModel) {
+    val song = vm.currentSong.value
+    val dur = vm.playerDuration.value.coerceAtLeast(1f)
+    val isDark = vm.darkMode.value
+    val surfaceColor = AppDesign.getSurfaceColor(isDark)
+    val textColor = AppDesign.getTextColor(isDark)
 
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(surfaceColor)
+            .clickable { if (song != null) vm.isNowPlayingFull.value = true }
+    ) {
+        // Функционална лента за прогрес с времена отстрани
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .height(24.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                platformFormatTime(vm.playerPosition.value.toLong()),
+                color = JungleGreen,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.width(35.dp)
+            )
+
+            var sliderPos by remember(song) { mutableStateOf(vm.playerPosition.value) }
+            val isDragging = remember { mutableStateOf(false) }
+
+            Slider(
+                value = if (isDragging.value) sliderPos else vm.playerPosition.value.coerceIn(0f, dur),
+                onValueChange = { 
+                    isDragging.value = true
+                    sliderPos = it 
+                },
+                onValueChangeFinished = {
+                    isDragging.value = false
+                    vm.seekTo(sliderPos)
+                },
+                valueRange = 0f..dur,
+                colors = SliderDefaults.colors(
+                    thumbColor = JungleGreen,
+                    activeTrackColor = JungleGreen,
+                    inactiveTrackColor = textColor.copy(alpha = 0.1f)
+                ),
+                modifier = Modifier.weight(1f).height(24.dp)
+            )
+
+            Text(
+                platformFormatTime(dur.toLong()),
+                color = textColor.copy(alpha = 0.5f),
+                fontSize = 10.sp,
+                modifier = Modifier.width(35.dp),
+                textAlign = TextAlign.End
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Информация за песента (ляво)
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.size(44.dp),
+                    color = Color.Gray.copy(alpha = 0.1f)
+                ) {
+                    PlatformCircularImage(
+                        uri = song?.customArt,
+                        fallbackIcon = Icons.Default.MusicNote,
+                        size = 44,
+                        isCircular = false,
+                        songUriForFallback = song?.uri
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(
+                        song?.title ?: Res.no_track,
+                        color = textColor,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        song?.artist ?: "Unknown artist",
+                        color = Color.Gray,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Контроли (дясно)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                IconButton(onClick = { vm.toggleShuffle() }) {
+                    Icon(
+                        Icons.Default.Shuffle, 
+                        null, 
+                        tint = if (vm.isShuffle.value) JungleGreen else textColor.copy(alpha = 0.6f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(onClick = { vm.previousSong() }) {
+                    Icon(Icons.Default.SkipPrevious, null, tint = textColor, modifier = Modifier.size(24.dp))
+                }
+                
+                Surface(
+                    onClick = { if (song != null) vm.togglePlayPause() },
+                    shape = CircleShape,
+                    color = JungleGreen.copy(alpha = 0.1f),
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            if (vm.isPlaying.value) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            null,
+                            tint = JungleGreen,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+
+                IconButton(onClick = { vm.nextSong() }) {
+                    Icon(Icons.Default.SkipNext, null, tint = textColor, modifier = Modifier.size(24.dp))
+                }
+                IconButton(onClick = { if (song != null) vm.isNowPlayingFull.value = true }) {
+                    Icon(Icons.Default.OpenInFull, null, tint = textColor.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+}

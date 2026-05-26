@@ -89,100 +89,126 @@ class MusicService : MediaSessionService() {
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
-        notificationManager = ContextCompat.getSystemService(this, NotificationManager::class.java)
-        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        try {
+            notificationManager = ContextCompat.getSystemService(this, NotificationManager::class.java)
+            audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
-        // Create notification channel for Android 8+
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                NOTIFICATION_CHANNEL_ID,
-                "Music Player",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Now playing music notifications"
-                setShowBadge(false)
+            // Create notification channel for Android 8+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    NOTIFICATION_CHANNEL_ID,
+                    "Music Player",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "Now playing music notifications"
+                    setShowBadge(false)
+                }
+                notificationManager?.createNotificationChannel(channel)
             }
-            notificationManager?.createNotificationChannel(channel)
-        }
 
-        val audioAttributes = AudioAttributes.Builder()
-            .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-            .build()
+            val audioAttributes = AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                .build()
 
-        val ignoreFocus = getSharedPreferences("MusicAppPrefs", Context.MODE_PRIVATE)
-            .getBoolean("ignore_audio_focus_loss", false)
+            val ignoreFocus = getSharedPreferences("MusicAppPrefs", Context.MODE_PRIVATE)
+                .getBoolean("ignore_audio_focus_loss", false)
 
-        exoPlayer = ExoPlayer.Builder(this).build().apply {
-            // If ignoreFocus is true, we handle focus manually to keep playing during transient loss
-            setAudioAttributes(audioAttributes, !ignoreFocus) 
-            setHandleAudioBecomingNoisy(true) // Pause on headphone unplug
-            addListener(object : Player.Listener {
-                override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    onStateChanged?.invoke(isPlaying)
-                    updateNotification()
-                    if (isPlaying) {
-                        startForegroundService()
-                    } else {
-                        // Keep service in foreground during transient focus loss (e.g. Instagram video)
-                        // so Android doesn't kill it and it can resume automatically.
-                        if (playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS) {
-                            stopForegroundService()
+            exoPlayer = ExoPlayer.Builder(this).build().apply {
+                // If ignoreFocus is true, we handle focus manually to keep playing during transient loss
+                setAudioAttributes(audioAttributes, !ignoreFocus) 
+                setHandleAudioBecomingNoisy(true) // Pause on headphone unplug
+                addListener(object : Player.Listener {
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        onStateChanged?.invoke(isPlaying)
+                        updateNotification()
+                        if (isPlaying) {
+                            startForegroundService()
+                        } else {
+                            if (playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS) {
+                                stopForegroundService()
+                            }
                         }
                     }
-                }
 
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    updateNotification()
-                    if (playbackState == Player.STATE_ENDED) {
-                        onSongCompleted?.invoke()
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        android.util.Log.d("MusicService", "Playback state changed: $playbackState")
+                        updateNotification()
+                        if (playbackState == Player.STATE_ENDED) {
+                            onSongCompleted?.invoke()
+                        }
                     }
-                }
 
-                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                    updateNotification()
-                }
-            })
-        }
-        
-        // Safe launch intent: packageManager.getLaunchIntentForPackage may return null.
-        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
-            ?: Intent(this, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                        updateNotification()
+                    }
+                })
             }
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            0,
-            launchIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
-        mediaSession = MediaSession.Builder(this, exoPlayer!!)
-            .setSessionActivity(pendingIntent)
-            .setCallback(object : MediaSession.Callback {
-                override fun onConnect(
-                    session: MediaSession,
-                    controller: MediaSession.ControllerInfo
-                ): MediaSession.ConnectionResult {
-                    return MediaSession.ConnectionResult.accept(
-                        MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS,
-                        MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
-                    )
+            
+            val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+                ?: Intent(this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-            })
-            .build()
+            val pendingIntent = PendingIntent.getActivity(
+                this,
+                0,
+                launchIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
 
-        // Register broadcast receiver for notification actions
-        val intentFilter = IntentFilter().apply {
-            addAction(ACTION_PREVIOUS)
-            addAction(ACTION_PLAY_PAUSE)
-            addAction(ACTION_NEXT)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(actionReceiver, intentFilter, Context.RECEIVER_EXPORTED)
-        } else {
-            @Suppress("UnspecifiedRegisterReceiverFlag")
-            registerReceiver(actionReceiver, intentFilter)
+            mediaSession = MediaSession.Builder(this, exoPlayer!!)
+                .setSessionActivity(pendingIntent)
+                .setCallback(object : MediaSession.Callback {
+                    override fun onConnect(
+                        session: MediaSession,
+                        controller: MediaSession.ControllerInfo
+                    ): MediaSession.ConnectionResult {
+                        val playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
+                            .add(Player.COMMAND_SEEK_TO_NEXT)
+                            .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                            .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                            .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                            .build()
+                        return MediaSession.ConnectionResult.accept(
+                            MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS,
+                            playerCommands
+                        )
+                    }
+
+                    override fun onMediaButtonEvent(
+                        session: MediaSession,
+                        controllerInfo: MediaSession.ControllerInfo,
+                        intent: Intent
+                    ): Boolean {
+                        val keyEvent = intent.getParcelableExtra<android.view.KeyEvent>(Intent.EXTRA_KEY_EVENT)
+                        if (keyEvent?.action == android.view.KeyEvent.ACTION_DOWN) {
+                            when (keyEvent.keyCode) {
+                                android.view.KeyEvent.KEYCODE_MEDIA_NEXT -> { onNext?.invoke(); return true }
+                                android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { onPrevious?.invoke(); return true }
+                                android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> { resumeMusic(); return true }
+                                android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> { pauseMusic(); return true }
+                                android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { togglePlayPause(); return true }
+                            }
+                        }
+                        return super.onMediaButtonEvent(session, controllerInfo, intent)
+                    }
+                })
+                .build()
+
+            val intentFilter = IntentFilter().apply {
+                addAction(ACTION_PREVIOUS)
+                addAction(ACTION_PLAY_PAUSE)
+                addAction(ACTION_NEXT)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(actionReceiver, intentFilter, Context.RECEIVER_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                registerReceiver(actionReceiver, intentFilter)
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+            android.util.Log.e("MusicService", "Failed to create MusicService: ${e.message}")
         }
     }
 
@@ -213,41 +239,42 @@ class MusicService : MediaSessionService() {
         setCurrentSongForNotification(song)
         exoPlayer?.setMediaItem(mediaItem)
         exoPlayer?.prepare()
-        fadeVolume(1f, 1000) // Fade in
+        
+        // Плавно започване
+        exoPlayer?.volume = 0f
         exoPlayer?.play()
+        serviceScope.launch { fadeVolumeInternal(1f, 1000) }
     }
 
     fun pauseMusic() {
         serviceScope.launch {
-            fadeVolume(0f, 500) // Fade out
+            fadeVolumeInternal(0f, 400) // Плавно затихване
             exoPlayer?.pause()
         }
     }
 
     fun resumeMusic() {
+        exoPlayer?.volume = 0f // Започваме от тишина
         exoPlayer?.play()
-        fadeVolume(1f, 500) // Fade in
-    }
-
-    private fun fadeVolume(target: Float, durationMs: Long) {
-        fadeJob?.cancel()
-        fadeJob = serviceScope.launch {
-            val startVol = exoPlayer?.volume ?: 1f
-            val steps = 20
-            // ensure non-zero delay to avoid busy-loop when durationMs < steps
-            val delayTime = (durationMs / steps).coerceAtLeast(1L)
-            val stepSize = (target - startVol) / steps
-            
-            for (i in 1..steps) {
-                exoPlayer?.volume = startVol + (stepSize * i)
-                delay(delayTime)
-            }
-            exoPlayer?.volume = target
+        serviceScope.launch {
+            fadeVolumeInternal(1f, 400) // Плавно усилване
         }
     }
 
+    private suspend fun fadeVolumeInternal(target: Float, durationMs: Long) {
+        val startVol = exoPlayer?.volume ?: 1f
+        val steps = 20
+        val delayTime = (durationMs / steps).coerceAtLeast(1L)
+        val stepSize = (target - startVol) / steps
+        
+        for (i in 1..steps) {
+            exoPlayer?.volume = (startVol + (stepSize * i)).coerceIn(0f, 1f)
+            delay(delayTime)
+        }
+        exoPlayer?.volume = target
+    }
+
     fun setVolume(volume: Float) {
-        fadeJob?.cancel()
         exoPlayer?.volume = volume
     }
 

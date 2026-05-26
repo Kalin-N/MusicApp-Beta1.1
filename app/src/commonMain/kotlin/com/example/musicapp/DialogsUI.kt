@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,6 +33,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -42,6 +45,7 @@ fun LoginDialog(vm: MusicViewModel) {
     var isRegister by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
 
     AlertDialog(
@@ -100,6 +104,13 @@ fun LoginDialog(vm: MusicViewModel) {
                     label = { Text("Password") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
+                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        val image = if (passwordVisible) Icons.Filled.Visibility else Icons.Filled.VisibilityOff
+                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            Icon(imageVector = image, contentDescription = null, tint = Color.Gray)
+                        }
+                    },
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = JungleGreen,
                         focusedTextColor = textColor,
@@ -107,15 +118,57 @@ fun LoginDialog(vm: MusicViewModel) {
                     )
                 )
 
-                Spacer(Modifier.height(16.dp))
-                TextButton(
-                    onClick = { isRegister = !isRegister },
-                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                Spacer(Modifier.height(24.dp))
+                
+                // Google Sign In Button
+                if (!isRegister) {
+                    OutlinedButton(
+                        onClick = { vm.googleLogin() },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = textColor)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Sign in with Google", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    
+                    TextButton(
+                        onClick = { vm.isLoginVisible.value = false },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Continue as Guest", color = JungleGreen, fontWeight = FontWeight.Medium)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        if (isRegister) "Already have an account? Login" else "New here? Create an account",
-                        color = JungleGreen
-                    )
+                    TextButton(
+                        onClick = { isRegister = !isRegister }
+                    ) {
+                        Text(
+                            if (isRegister) "Already have an account? Login" else "New here? Create account",
+                            color = JungleGreen,
+                            fontSize = 12.sp
+                        )
+                    }
+
+                    if (!isRegister) {
+                        TextButton(
+                            onClick = { vm.resetPassword(email) }
+                        ) {
+                            Text(
+                                "Forgot Password?",
+                                color = Color.Gray,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
                 }
             }
         },
@@ -137,6 +190,76 @@ fun LoginDialog(vm: MusicViewModel) {
         dismissButton = {
             TextButton(onClick = { vm.isLoginVisible.value = false }) {
                 Text("Cancel", color = Color.Gray)
+            }
+        }
+    )
+}
+
+@Composable
+fun ReviewSuspiciousTracksDialog(vm: MusicViewModel) {
+    val isDark = vm.darkMode.value
+    val textColor = AppDesign.getTextColor(isDark)
+    
+    AlertDialog(
+        onDismissRequest = { vm.isReviewSuspiciousVisible.value = false },
+        containerColor = AppDesign.getSurfaceColor(isDark),
+        title = { 
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.AutoMirrored.Filled.ManageSearch, null, tint = JungleGreen)
+                Spacer(Modifier.width(12.dp))
+                Text("Review files that are not songs", color = textColor) 
+            }
+        },
+        text = {
+            Column(modifier = Modifier.heightIn(max = 500.dp)) {
+                Text(
+                    "These files were hidden because they are too short or have no metadata. Review them to add back to library or delete.",
+                    color = Color.Gray,
+                    fontSize = 13.sp
+                )
+                Spacer(Modifier.height(16.dp))
+                
+                if (vm.suspiciousTracks.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                        Text("All clear! No suspicious files found.", color = Color.Gray)
+                    }
+                }
+
+                LazyColumn {
+                    items(vm.suspiciousTracks) { song ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            colors = CardDefaults.cardColors(containerColor = if (isDark) Color.Black.copy(alpha = 0.2f) else Color.White),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.MusicNote, null, tint = Color.Gray)
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(song.title, color = textColor, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                    Text("${song.artist} • ${formatTime(song.duration)}", color = Color.Gray, fontSize = 11.sp)
+                                }
+                                
+                                Row {
+                                    IconButton(onClick = { vm.markSongAsReviewed(song) }) {
+                                        Icon(Icons.Default.Check, "Keep", tint = JungleGreen)
+                                    }
+                                    IconButton(onClick = { vm.deleteSong(song) }) {
+                                        Icon(Icons.Default.Delete, "Delete", tint = Color.Red.copy(alpha = 0.7f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { vm.isReviewSuspiciousVisible.value = false }) {
+                Text("Done", color = JungleGreen)
             }
         }
     )
@@ -493,10 +616,13 @@ fun SleepTimerDialog(vm: MusicViewModel) {
                         modifier = Modifier.weight(1f),
                         placeholder = { Text("Mins", color = Color.Gray) },
                         colors = TextFieldDefaults.colors(
-                            focusedContainerColor = if (isDark) Color.White.copy(alpha = 0.1f) else Color.Black.copy(alpha = 0.05f),
-                            unfocusedContainerColor = if (isDark) Color.White.copy(alpha = 0.1f) else Color.Black.copy(alpha = 0.05f),
-                            focusedTextColor = textColor,
-                            unfocusedTextColor = textColor
+                            focusedContainerColor = AppDesign.backgroundColor,
+                            unfocusedContainerColor = AppDesign.backgroundColor,
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            cursorColor = JungleGreen,
+                            focusedIndicatorColor = JungleGreen,
+                            unfocusedIndicatorColor = Color.Gray
                         ),
                         singleLine = true,
                         shape = RoundedCornerShape(8.dp)
@@ -528,36 +654,210 @@ fun SleepTimerDialog(vm: MusicViewModel) {
 }
 
 @Composable
-fun ReviewMusicDialog(vm: MusicViewModel) {
+fun IconPickerDialog(
+    title: String,
+    onIconSelected: (String) -> Unit,
+    onDismiss: () -> Unit,
+    isDark: Boolean
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    val allIcons = listOf(
+        "playlist" to Icons.AutoMirrored.Filled.PlaylistPlay,
+        "folder" to Icons.Default.Folder,
+        "bass" to Icons.Default.MusicNote,
+        "party" to Icons.Default.Celebration,
+        "chill" to Icons.Default.Spa,
+        "gym" to Icons.Default.FitnessCenter,
+        "car" to Icons.Default.DirectionsCar,
+        "work" to Icons.Default.Work,
+        "school" to Icons.Default.School,
+        "night" to Icons.Default.Nightlife,
+        "travel" to Icons.Default.Flight,
+        "heart" to Icons.Default.Favorite,
+        "head" to Icons.Default.Headphones,
+        "star" to Icons.Default.Star,
+        "cloud" to Icons.Default.Cloud,
+        "fire" to Icons.Default.Whatshot,
+        "game" to Icons.Default.Gamepad,
+        "coffee" to Icons.Default.Coffee,
+        "worship" to Icons.Default.SelfImprovement,
+        "church" to Icons.Default.Church,
+        "album" to Icons.Default.Album,
+        "brush" to Icons.Default.Brush,
+        "edit" to Icons.Default.Edit,
+        "delete" to Icons.Default.Delete,
+        "archive" to Icons.Default.Archive,
+        "sync" to Icons.Default.Sync,
+        "lock" to Icons.Default.Lock,
+        "flag" to Icons.Default.Flag,
+        "book" to Icons.Default.Book,
+        "computer" to Icons.Default.Computer,
+        "phone" to Icons.Default.Smartphone,
+        "watch" to Icons.Default.Watch,
+        "nature" to Icons.Default.Nature,
+        "pets" to Icons.Default.Pets,
+        "face" to Icons.Default.Face,
+        "group" to Icons.Default.Group,
+        "bolt" to Icons.Default.Bolt,
+        "diamond" to Icons.Default.Diamond,
+        "rocket" to Icons.Default.Rocket,
+        "sailing" to Icons.Default.Sailing,
+        "restaurant" to Icons.Default.Restaurant,
+        "shopping" to Icons.Default.ShoppingCart,
+        "money" to Icons.Default.AttachMoney,
+        "graph" to Icons.Default.BarChart,
+        "mic" to Icons.Default.Mic,
+        "cast" to Icons.Default.Cast,
+        "share" to Icons.Default.Share,
+        "link" to Icons.Default.Link
+    ).filter { it.first.contains(searchQuery, ignoreCase = true) }
+
     AlertDialog(
-        onDismissRequest = { vm.isReviewDialogVisible.value = false },
-        containerColor = AppDesign.secondaryColor,
-        title = { Text("Review New Files", color = Color.White) },
+        onDismissRequest = onDismiss,
+        containerColor = AppDesign.getSurfaceColor(isDark),
+        title = {
+            Column {
+                Text(title, color = AppDesign.getTextColor(isDark), fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search icons...", color = Color.Gray) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = JungleGreen,
+                        unfocusedBorderColor = Color.Gray.copy(alpha = 0.5f),
+                        cursorColor = JungleGreen,
+                        focusedTextColor = AppDesign.getTextColor(isDark),
+                        unfocusedTextColor = AppDesign.getTextColor(isDark)
+                    ),
+                    leadingIcon = { Icon(Icons.Default.Search, null, tint = JungleGreen) }
+                )
+            }
+        },
         text = {
-            Column(modifier = Modifier.heightIn(max = 500.dp)) {
-                LazyColumn(modifier = Modifier.weight(1f)) {
-                    items(vm.potentialMusic) { song ->
-                        Card(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.3f))
+            Box(modifier = Modifier.heightIn(max = 400.dp)) {
+                androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                    columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(4),
+                    contentPadding = PaddingValues(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(allIcons.size) { index ->
+                        val (name, icon) = allIcons[index]
+                        IconButton(
+                            onClick = { onIconSelected(name) },
+                            modifier = Modifier.size(48.dp)
                         ) {
-                            Row(modifier = Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(song.title, color = Color.White, fontSize = 14.sp, maxLines = 1)
-                                    Text(song.artist, color = Color.Gray, fontSize = 11.sp)
-                                }
-                            }
+                            Icon(icon, null, tint = JungleGreen, modifier = Modifier.size(32.dp))
                         }
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = { vm.isReviewDialogVisible.value = false }) {
-                Text("Later", color = Color.Gray)
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = JungleGreen)
             }
         }
     )
+}
+
+@Composable
+fun PlaylistMenuDialog(vm: MusicViewModel) {
+    val playlist = vm.playlistToManage.value ?: return
+    val isDark = vm.darkMode.value
+    val textColor = AppDesign.getTextColor(isDark)
+    var showIconPicker by remember { mutableStateOf(false) }
+    var showPlaylistSelection by remember { mutableStateOf(false) }
+    var showShareOptions by remember { mutableStateOf(false) }
+
+    if (showIconPicker) {
+        IconPickerDialog(
+            title = "Select Playlist Icon",
+            onIconSelected = { name ->
+                vm.setPlaylistIcon(playlist, name)
+                showIconPicker = false
+                vm.isPlaylistMenuVisible.value = false
+            },
+            onDismiss = { showIconPicker = false },
+            isDark = isDark
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = { vm.isPlaylistMenuVisible.value = false },
+        containerColor = AppDesign.getSurfaceColor(isDark),
+        title = { Text(playlist.name, color = textColor, fontWeight = FontWeight.Bold) },
+        text = {
+            Column {
+                MenuOption("Add to/Remove from Another Playlist", Icons.AutoMirrored.Filled.PlaylistAdd, textColor) {
+                    showPlaylistSelection = true
+                }
+                MenuOption("Share Playlist", Icons.Default.Share, textColor) {
+                    showShareOptions = true
+                }
+                MenuOption("Change Icon", Icons.Default.Palette, textColor) {
+                    showIconPicker = true
+                }
+                MenuOption("Delete Playlist", Icons.Default.Delete, Color.Red) {
+                    vm.deletePlaylist(playlist)
+                    vm.isPlaylistMenuVisible.value = false
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { vm.isPlaylistMenuVisible.value = false }) {
+                Text("Close", color = JungleGreen)
+            }
+        }
+    )
+
+    if (showPlaylistSelection) {
+        PlaylistSelectionDialog(
+            vm = vm,
+            onPlaylistSelected = { target ->
+                vm.addPlaylistToPlaylist(playlist, target)
+                vm.isPlaylistMenuVisible.value = false
+            },
+            onRemoveFromPlaylist = { target ->
+                vm.removePlaylistFromPlaylist(playlist, target)
+                vm.isPlaylistMenuVisible.value = false
+            },
+            onDismiss = { showPlaylistSelection = false }
+        )
+    }
+
+    if (showShareOptions) {
+        AlertDialog(
+            onDismissRequest = { showShareOptions = false },
+            containerColor = AppDesign.getSurfaceColor(isDark),
+            title = { Text("Share Playlist", color = textColor) },
+            text = {
+                Column {
+                    listOf("YouTube", "Spotify", "Google", "Music++").forEach { platform ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable {
+                                // Logic for sharing playlist
+                                showShareOptions = false
+                                vm.isPlaylistMenuVisible.value = false
+                            },
+                            colors = CardDefaults.cardColors(containerColor = AppDesign.getSurfaceColor(isDark))
+                        ) {
+                            Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Share, null, tint = JungleGreen)
+                                Spacer(Modifier.width(16.dp))
+                                Text(platform, color = textColor)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {}
+        )
+    }
 }
 
 @Composable
@@ -605,50 +905,15 @@ fun FolderMenuDialog(vm: MusicViewModel) {
     var showIconPicker by remember { mutableStateOf(false) }
 
     if (showIconPicker) {
-        val icons = listOf(
-            "folder" to Icons.Default.Folder,
-            "bass" to Icons.Default.Speaker,
-            "rock" to Icons.Default.MusicNote,
-            "party" to Icons.Default.Celebration,
-            "chill" to Icons.Default.Spa,
-            "gym" to Icons.Default.FitnessCenter,
-            "car" to Icons.Default.DirectionsCar,
-            "work" to Icons.Default.Work,
-            "school" to Icons.Default.School,
-            "night" to Icons.Default.Nightlife,
-            "travel" to Icons.Default.Flight,
-            "heart" to Icons.Default.Favorite,
-            "head" to Icons.Default.Headphones,
-            "star" to Icons.Default.Star,
-            "cloud" to Icons.Default.Cloud,
-            "fire" to Icons.Default.Whatshot,
-            "game" to Icons.Default.Gamepad,
-            "coffee" to Icons.Default.Coffee,
-            "worship" to Icons.Default.SelfImprovement,
-            "church" to Icons.Default.Church
-        )
-        AlertDialog(
-            onDismissRequest = { showIconPicker = false },
-            containerColor = AppDesign.getSurfaceColor(isDark),
-            title = { Text("Select Folder Icon", color = textColor) },
-            text = {
-                Column {
-                    icons.chunked(4).forEach { rowIcons ->
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                            rowIcons.forEach { (name, icon) ->
-                                IconButton(onClick = { 
-                                    vm.setFolderIcon(folder, name)
-                                    showIconPicker = false
-                                    vm.isFolderMenuVisible.value = false
-                                }) {
-                                    Icon(icon, null, tint = JungleGreen, modifier = Modifier.size(32.dp))
-                                }
-                            }
-                        }
-                    }
-                }
+        IconPickerDialog(
+            title = "Select Folder Icon",
+            onIconSelected = { name ->
+                vm.setFolderIcon(folder, name)
+                showIconPicker = false
+                vm.isFolderMenuVisible.value = false
             },
-            confirmButton = {}
+            onDismiss = { showIconPicker = false },
+            isDark = isDark
         )
     }
 
@@ -884,31 +1149,37 @@ fun EditSongDialog(vm: MusicViewModel) {
         title = { Text("Edit", color = textColor, fontWeight = FontWeight.Bold) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                Text("Song Title", color = Color.Gray, fontSize = 12.sp)
+                Text("Song Title", color = JungleGreen, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 TextField(
                     value = title,
                     onValueChange = { title = it },
                     modifier = Modifier.fillMaxWidth(),
                     colors = TextFieldDefaults.colors(
-                        focusedContainerColor = if (isDark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.05f),
-                        unfocusedContainerColor = if (isDark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.05f),
-                        focusedTextColor = textColor,
-                        unfocusedTextColor = textColor
+                        focusedContainerColor = AppDesign.backgroundColor,
+                        unfocusedContainerColor = AppDesign.backgroundColor,
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        cursorColor = JungleGreen,
+                        focusedIndicatorColor = JungleGreen,
+                        unfocusedIndicatorColor = Color.Gray
                     )
                 )
                 
                 Spacer(Modifier.height(16.dp))
                 
-                Text("Artist", color = Color.Gray, fontSize = 12.sp)
+                Text("Artist", color = JungleGreen, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 TextField(
                     value = artist,
                     onValueChange = { artist = it },
                     modifier = Modifier.fillMaxWidth(),
                     colors = TextFieldDefaults.colors(
-                        focusedContainerColor = if (isDark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.05f),
-                        unfocusedContainerColor = if (isDark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.05f),
-                        focusedTextColor = textColor,
-                        unfocusedTextColor = textColor
+                        focusedContainerColor = AppDesign.backgroundColor,
+                        unfocusedContainerColor = AppDesign.backgroundColor,
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        cursorColor = JungleGreen,
+                        focusedIndicatorColor = JungleGreen,
+                        unfocusedIndicatorColor = Color.Gray
                     )
                 )
 
@@ -947,13 +1218,16 @@ fun EditSongDialog(vm: MusicViewModel) {
                 TextField(
                     value = artUrl,
                     onValueChange = { artUrl = it },
-                    placeholder = { Text("Paste image URL here", fontSize = 12.sp) },
+                    placeholder = { Text("Paste image URL here", fontSize = 12.sp, color = Color.Gray) },
                     modifier = Modifier.fillMaxWidth(),
                     colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        focusedTextColor = textColor,
-                        unfocusedTextColor = textColor
+                        focusedContainerColor = AppDesign.backgroundColor,
+                        unfocusedContainerColor = AppDesign.backgroundColor,
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        cursorColor = JungleGreen,
+                        focusedIndicatorColor = JungleGreen,
+                        unfocusedIndicatorColor = Color.Gray
                     ),
                     singleLine = true
                 )

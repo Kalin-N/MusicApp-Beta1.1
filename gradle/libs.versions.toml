@@ -1,4 +1,5 @@
 [versions]
+firebase-multiplatform = "2.1.0"
 agp = "8.13.2"
 coreKtx = "1.15.0"
 junit = "4.13.2"
@@ -24,8 +25,13 @@ compose-multiplatform = "1.7.0"
 androidx-compose-material = "1.7.0"
 multiplatform-settings = "1.2.0"
 lifecycle-kmp = "2.8.2"
+jaudiotagger = "3.0.1"
+jna = "5.14.0"
 
 [libraries]
+firebase-auth = { module = "dev.gitlive:firebase-auth", version.ref = "firebase-multiplatform" }
+firebase-firestore = { module = "dev.gitlive:firebase-firestore", version.ref = "firebase-multiplatform" }
+firebase-app = { module = "dev.gitlive:firebase-app", version.ref = "firebase-multiplatform" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitVersion" }
@@ -59,6 +65,9 @@ retrofit-gson = { group = "com.squareup.retrofit2", name = "converter-gson", ver
 okhttp-main = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 okhttp-logging = { group = "com.squareup.okhttp3", name = "logging-interceptor", version.ref = "okhttp" }
 gson-main = { group = "com.google.code.gson", name = "gson", version.ref = "gson" }
+jaudiotagger = { group = "net.jthink", name = "jaudiotagger", version.ref = "jaudiotagger" }
+jna = { group = "net.java.dev.jna", name = "jna", version.ref = "jna" }
+jna-platform = { group = "net.java.dev.jna", name = "jna-platform", version.ref = "jna" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

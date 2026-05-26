@@ -4,9 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -25,7 +26,9 @@ fun SettingsMenuView(vm: MusicViewModel, onNavigate: (String) -> Unit) {
     val bgColor = AppDesign.getBackgroundColor(isDark)
 
     Column(modifier = Modifier.fillMaxSize().background(bgColor)) {
-        Header("Settings", vm)
+        if (!vm.isDesktop) {
+            Header("Settings", vm)
+        }
         
         LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 80.dp)) {
             item {
@@ -46,6 +49,25 @@ fun SettingsMenuView(vm: MusicViewModel, onNavigate: (String) -> Unit) {
                 
                 SettingsItem("About", "Version 1.4, Developer Info", Icons.Default.Info, isDark) {
                     onNavigate("ABOUT")
+                }
+
+                // Wi-Fi Sync Section
+                SectionHeader("Wi-Fi Sync & Cloud")
+                if (vm.isDesktop) {
+                    val isRunning = vm.isFileServerRunning.value
+                    SettingsItem(
+                        if (isRunning) "Stop Sync Server" else "Start Sync Server",
+                        if (isRunning) "Running at ${vm.localIpAddress.value}:8081" else "Allow phone to download your music",
+                        if (isRunning) Icons.Default.Stop else Icons.Default.Sync,
+                        isDark
+                    ) {
+                        if (isRunning) vm.stopFileServer() else vm.startFileServer()
+                    }
+                } else {
+                    SettingsItem("Computer Library", "Download songs from your PC", Icons.Default.Laptop, isDark) {
+                        // We'll navigate to a new screen or show a dialog
+                        onNavigate("COMPUTER_LIBRARY")
+                    }
                 }
 
                 Spacer(Modifier.height(32.dp))
@@ -142,9 +164,17 @@ fun SettingsMenuView(vm: MusicViewModel, onNavigate: (String) -> Unit) {
 fun MusicToolsView(vm: MusicViewModel, onBack: () -> Unit) {
     val isDark = vm.darkMode.value
     val bgColor = AppDesign.getBackgroundColor(isDark)
+    val textColor = AppDesign.getTextColor(isDark)
 
     Column(modifier = Modifier.fillMaxSize().background(bgColor)) {
-        Header("Music Tools", vm, onBack = onBack)
+        if (!vm.isDesktop) {
+            Header("Music Tools", vm, onBack = onBack)
+        } else {
+            // Header for Desktop (just back button)
+            Row(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = textColor) }
+            }
+        }
 
         LazyColumn(modifier = Modifier.fillMaxSize()) {
             item {
@@ -180,8 +210,10 @@ fun StatisticsView(vm: MusicViewModel, onBack: () -> Unit) {
     val isDark = vm.darkMode.value
     val bgColor = AppDesign.getBackgroundColor(isDark)
     val textColor = AppDesign.getTextColor(isDark)
+    var isTopTracksExpanded by remember { mutableStateOf(false) }
+    var isSkippedTracksExpanded by remember { mutableStateOf(false) }
 
-    // Sort songs by play count
+    // Песни, подредени по брой пускания
     val topSongs = remember(vm.playCounts.size, vm.filteredSongs.size) {
         vm.filteredSongs
             .filter { (vm.playCounts[it.id] ?: 0) > 0 }
@@ -189,68 +221,146 @@ fun StatisticsView(vm: MusicViewModel, onBack: () -> Unit) {
             .take(20)
     }
 
+    // Песни, подредени по брой прескачания (Skips)
+    val skippedSongs = remember(vm.skipCounts.size, vm.filteredSongs.size) {
+        vm.filteredSongs
+            .filter { (vm.skipCounts[it.id] ?: 0) > 0 }
+            .sortedByDescending { vm.skipCounts[it.id] ?: 0 }
+            .take(20)
+    }
+
     Column(modifier = Modifier.fillMaxSize().background(bgColor)) {
-        Header("Statistics", vm, onBack = onBack)
+        if (!vm.isDesktop) {
+            Header("Statistics", vm, onBack = onBack)
+        } else {
+            Row(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = textColor) }
+            }
+        }
 
         LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 80.dp)) {
             item {
-                SectionHeader("Your Top Tracks")
-                if (topSongs.isEmpty()) {
-                    Text(
-                        "Start listening to see your statistics!",
-                        color = Color.Gray,
-                        modifier = Modifier.padding(16.dp),
-                        fontSize = 14.sp
-                    )
-                }
-            }
-
-            items(topSongs) { song ->
-                val count = vm.playCounts[song.id] ?: 0
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                SectionHeader("Statistics Overview")
+                
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = AppDesign.getSurfaceColor(isDark)),
+                    shape = RoundedCornerShape(20.dp),
+                    elevation = CardDefaults.cardElevation(4.dp)
                 ) {
-                    PlatformCircularImage(
-                        uri = song.customArt,
-                        fallbackIcon = Icons.Default.MusicNote,
-                        size = 50,
-                        isCircular = false,
-                        songUriForFallback = song.uri
-                    )
-                    Spacer(Modifier.width(16.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(song.title, color = textColor, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                        Text(song.artist, color = Color.Gray, fontSize = 12.sp, maxLines = 1)
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            "$count",
-                            color = JungleGreen,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Black
-                        )
-                        Text("plays", color = Color.Gray, fontSize = 10.sp)
-                    }
-                }
-            }
-
-            if (topSongs.isNotEmpty()) {
-                item {
-                    val totalPlays = vm.playCounts.values.sum()
-                    Spacer(Modifier.height(32.dp))
-                    Card(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = AppDesign.getSurfaceColor(isDark)),
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
-                        Column(modifier = Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("Total songs played", color = Color.Gray, fontSize = 12.sp)
-                            Text("$totalPlays", color = textColor, fontSize = 32.sp, fontWeight = FontWeight.Black)
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.AutoGraph, null, tint = JungleGreen, modifier = Modifier.size(32.dp))
+                            Spacer(Modifier.width(16.dp))
+                            Column {
+                                Text("Your Listening Habits", color = textColor, fontWeight = FontWeight.Black, fontSize = 18.sp)
+                                val totalPlays = vm.playCounts.values.sum()
+                                val totalSkips = vm.skipCounts.values.sum()
+                                Text("$totalPlays plays • $totalSkips skips recorded", color = Color.Gray, fontSize = 13.sp)
+                            }
                         }
                     }
+                }
+
+                // --- TOP TRACKS ---
+                SectionHeader("Top Tracks Folder")
+                if (topSongs.isEmpty()) {
+                    Text("No play data yet", color = Color.Gray, modifier = Modifier.padding(16.dp), fontSize = 14.sp)
+                } else {
+                    StatsFolderCard(
+                        title = "Top Tracks",
+                        subtitle = "Click to see all ${topSongs.size} tracks",
+                        isExpanded = isTopTracksExpanded,
+                        onToggle = { isTopTracksExpanded = !isTopTracksExpanded },
+                        songs = if (isTopTracksExpanded) topSongs else listOf(topSongs.first()),
+                        countLabel = "plays",
+                        vm = vm,
+                        getCount = { vm.playCounts[it.id] ?: 0 }
+                    )
+                }
+
+                // --- FREQUENTLY SKIPPED ---
+                SectionHeader("Skipped Tracks Folder")
+                if (skippedSongs.isEmpty()) {
+                    Text("No skip data yet", color = Color.Gray, modifier = Modifier.padding(16.dp), fontSize = 14.sp)
+                } else {
+                    StatsFolderCard(
+                        title = "Frequently Skipped",
+                        subtitle = "Songs you skip most often",
+                        isExpanded = isSkippedTracksExpanded,
+                        onToggle = { isSkippedTracksExpanded = !isSkippedTracksExpanded },
+                        songs = if (isSkippedTracksExpanded) skippedSongs else listOf(skippedSongs.first()),
+                        countLabel = "skips",
+                        countColor = Color.Red.copy(alpha = 0.7f),
+                        vm = vm,
+                        getCount = { vm.skipCounts[it.id] ?: 0 }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun StatsFolderCard(
+    title: String,
+    subtitle: String,
+    isExpanded: Boolean,
+    onToggle: () -> Unit,
+    songs: List<Song>,
+    countLabel: String,
+    countColor: Color = JungleGreen,
+    vm: MusicViewModel,
+    getCount: (Song) -> Int
+) {
+    val textColor = AppDesign.getTextColor(vm.darkMode.value)
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        colors = CardDefaults.cardColors(containerColor = AppDesign.getSurfaceColor(vm.darkMode.value)),
+        shape = RoundedCornerShape(24.dp)
+    ) {
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { onToggle() }.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(if (isExpanded) Icons.Default.FolderOpen else Icons.Default.Folder, null, tint = AppDesign.folderIconColor, modifier = Modifier.size(48.dp))
+                Spacer(Modifier.width(16.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(title, color = textColor, fontWeight = FontWeight.Black, fontSize = 18.sp)
+                    Text(subtitle, color = Color.Gray, fontSize = 12.sp)
+                }
+                Icon(if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = Color.Gray)
+            }
+
+            Column(modifier = Modifier.padding(bottom = 8.dp)) {
+                songs.forEachIndexed { index, song ->
+                    val count = getCount(song)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("${index + 1}", color = if (index < 3) countColor else Color.Gray, fontWeight = FontWeight.Black, fontSize = 14.sp, modifier = Modifier.width(24.dp))
+                        PlatformCircularImage(uri = song.customArt, fallbackIcon = Icons.Default.MusicNote, size = 40, isCircular = false, songUriForFallback = song.uri)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(song.title, color = textColor, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(song.artist, color = Color.Gray, fontSize = 11.sp, maxLines = 1)
+                        }
+                        
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { vm.playSong(song, songs) }.background(countColor.copy(alpha = 0.1f)).padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Icon(if (countLabel == "skips") Icons.Default.SkipNext else Icons.Default.PlayArrow, null, tint = countColor, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("$count", color = countColor, fontSize = 14.sp, fontWeight = FontWeight.Black)
+                                Text(countLabel, color = Color.Gray, fontSize = 8.sp)
+                            }
+                        }
+                    }
+                    if (index < songs.size - 1) HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Color.Gray.copy(alpha = 0.05f))
                 }
             }
         }
@@ -265,7 +375,13 @@ fun SettingsView(vm: MusicViewModel, onBack: () -> Unit) {
     var showColorPickerFor by remember { mutableStateOf<String?>(null) }
 
     Column(modifier = Modifier.fillMaxSize().background(bgColor)) {
-        Header("Settings", vm, onBack = onBack)
+        if (!vm.isDesktop) {
+            Header("Settings", vm, onBack = onBack)
+        } else {
+            Row(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = textColor) }
+            }
+        }
 
         LazyColumn(modifier = Modifier.fillMaxSize()) {
             item {
@@ -273,11 +389,58 @@ fun SettingsView(vm: MusicViewModel, onBack: () -> Unit) {
                 SettingsItem("Scan for Music", "Find new songs on your device", Icons.Default.Refresh, isDark) {
                     vm.scanForMusic()
                 }
+
+                // Показваме добавените папки (само за Desktop)
+                if (vm.scannedFolders.isNotEmpty()) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Text(
+                            "SCANNED DIRECTORIES",
+                            color = Color.Gray,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        )
+                        vm.scannedFolders.forEach { folderPath ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp)
+                                    .background(AppDesign.getSurfaceColor(isDark), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.Folder, null, tint = JungleGreen, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    folderPath,
+                                    color = textColor.copy(alpha = 0.8f),
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                IconButton(
+                                    onClick = { vm.removeScannedFolder(folderPath) },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(Icons.Default.Delete, null, tint = Color.Red.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+
                 SettingsItem("Sleep Timer", "Automatically stop playback", Icons.Default.AccessTime, isDark) {
                     vm.isSleepTimerDialogVisible.value = true
                 }
                 SettingsItem("Language", vm.currentLanguage.value, Icons.Default.Language, isDark) {
                     vm.isLanguageDialogVisible.value = true
+                }
+                
+                if (vm.isDesktop) {
+                    FilterSwitch("Show Integrated Mini Player", vm.isAdaptivePlayerEnabled.value, isDark) {
+                        vm.saveAdaptivePlayerEnabled(it)
+                    }
                 }
                 
                 FilterSwitch("Continue playing on background", vm.ignoreAudioFocusLoss.value, isDark) {
@@ -323,9 +486,26 @@ fun SettingsView(vm: MusicViewModel, onBack: () -> Unit) {
 
                 SectionHeader("Library & Filters")
                 FilterSwitch("Auto Scan on Startup", vm.autoScan.value, isDark) { vm.saveAutoScan(it) }
-                FilterSwitch("Filter Short Tracks (<30s)", vm.filterShortTracks.value, isDark) { vm.saveFilterShortTracks(it) }
-                FilterSwitch("Filter Files with No Metadata", vm.filterNoMetadata.value, isDark) { vm.saveFilterNoMetadata(it) }
+                FilterSwitch("Filter Non-Music (Short/No Metadata)", vm.filterShortTracks.value, isDark) { vm.saveFilterShortTracks(it) }
                 
+                SettingsItem(
+                    title = "Review files that are not songs",
+                    subtitle = "${vm.suspiciousTracks.size} hidden files found",
+                    icon = Icons.AutoMirrored.Filled.ManageSearch,
+                    isDark = isDark
+                ) {
+                    vm.isReviewSuspiciousVisible.value = true
+                }
+                
+                SettingsItem(
+                    title = "Review Duplicates",
+                    subtitle = "${vm.duplicateGroups.size} groups found",
+                    icon = Icons.Default.CopyAll,
+                    isDark = isDark
+                ) {
+                    vm.isDuplicateDialogVisible.value = true
+                }
+
                 Spacer(Modifier.height(32.dp))
             }
         }

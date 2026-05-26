@@ -18,6 +18,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.*
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -42,7 +44,13 @@ fun AboutView(vm: MusicViewModel, onBack: () -> Unit) {
             .fillMaxSize()
             .background(bgColor)
     ) {
-        Header(Res.about, vm, onBack = onBack)
+        if (!vm.isDesktop) {
+            Header(Res.about, vm, onBack = onBack)
+        } else {
+            Row(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = textColor) }
+            }
+        }
         
         Column(
             modifier = Modifier

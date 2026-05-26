@@ -14,4 +14,5 @@ object Res {
     val online_music = "Online Music"
     val search_placeholder = "Search..."
     val about = "About"
+    val no_track = "No track playing"
 }

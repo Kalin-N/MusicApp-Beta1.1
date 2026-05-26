@@ -14,8 +14,13 @@ object YouTubeExtractor {
 
     fun init(context: Any? = null) {
         if (!isInitialized) {
-            NewPipe.init(YouTubeDownloader())
-            isInitialized = true
+            try {
+                NewPipe.init(YouTubeDownloader())
+                isInitialized = true
+            } catch (e: Exception) {
+                e.printStackTrace()
+                // Do not set isInitialized to true, so it can retry or fail gracefully
+            }
         }
     }
 
@@ -58,6 +63,34 @@ object YouTubeExtractor {
         } catch (e: Exception) {
             e.printStackTrace()
             null
+        }
+    }
+
+    suspend fun getRelatedSongs(youtubeUrl: String): List<Song> = withContext(Dispatchers.IO) {
+        try {
+            val service = ServiceList.YouTube
+            val streamInfo = StreamInfo.getInfo(service, youtubeUrl)
+            streamInfo.relatedItems
+                .filterIsInstance<StreamInfoItem>()
+                .map { item ->
+                    Song(
+                        id = item.url.hashCode().toLong(),
+                        title = item.name ?: "Unknown",
+                        artist = item.uploaderName ?: "Unknown",
+                        album = "YouTube",
+                        genre = "Online",
+                        duration = item.duration * 1000L,
+                        path = "",
+                        uri = item.url,
+                        isVideo = false,
+                        dateAdded = System.currentTimeMillis(),
+                        customArt = item.thumbnails.firstOrNull()?.url,
+                        isOnline = true
+                    )
+                }
+        } catch (e: Exception) {
+            e.printStackTrace()
+            emptyList()
         }
     }
 }
