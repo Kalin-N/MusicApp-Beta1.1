@@ -106,6 +106,7 @@ expect class MusicViewModel : ViewModel {
     val isFileServerRunning: MutableState<Boolean>
     val localIpAddress: MutableState<String>
     val isDesktop: Boolean
+    val globalSearchQuery: MutableState<String>
     val computerSongs: SnapshotStateList<Song>
     val isAdaptivePlayerEnabled: MutableState<Boolean>
     val miniPlayerOffset: MutableState<Pair<Float, Float>>

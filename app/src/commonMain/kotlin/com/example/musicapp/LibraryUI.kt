@@ -43,10 +43,6 @@ fun LibraryView(
 ) {
     val isDark = vm.darkMode.value
     val bgColor = AppDesign.getBackgroundColor(isDark)
-    val textColor = AppDesign.getTextColor(isDark)
-    var searchQuery by remember { mutableStateOf("") }
-    var showEditDialog by remember { mutableStateOf<Song?>(null) }
-    var reorderFromIndex by remember { mutableStateOf<Int?>(null) }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize().background(bgColor)) {
         val isWide = maxWidth > 800.dp
@@ -55,59 +51,46 @@ fun LibraryView(
             Row(modifier = Modifier.fillMaxSize()) {
                 // LEFT SIDE: Categories List (Master Sidebar)
                 Column(modifier = Modifier.weight(0.3f).fillMaxHeight().background(AppDesign.getSurfaceColor(isDark))) {
-                    LibrarySettingsSwitcher(vm, isDark)
-                    
-                    SidebarContent(vm, isDark)
+                    SidebarContent(vm)
                 }
 
                 // RIGHT SIDE: Detailed View
                 Box(modifier = Modifier.weight(0.7f).fillMaxHeight()) {
                     val currentView = vm.currentLibraryView.value
-                    if (currentView == "SETTINGS" && isWide) {
+                    if (currentView == "SETTINGS") {
                         // On Wide desktop, "Settings" main menu is in sidebar, so show Preferences on the right
                         SettingsView(vm) { vm.currentLibraryView.value = "CATEGORIES" }
-                    } else if (currentView == "CATEGORIES" && searchQuery.isEmpty() && vm.selectedGenreFilter.value == null) {
+                    } else if (currentView == "CATEGORIES" && vm.globalSearchQuery.value.isEmpty() && vm.selectedGenreFilter.value == null) {
                         // Default detailed view when nothing is selected
                         SongListView(
                             vm,
                             vm.filteredSongs,
                             "All Songs",
                             hasSort = true,
-                            onEdit = { showEditDialog = it },
                             onBack = null
                         )
                     } else {
                         // Detailed content
-                        LibraryDetailContent(vm, searchQuery, { searchQuery = it }, { showEditDialog = it }, isWide)
+                        LibraryDetailContent(vm, isWide)
                     }
                 }
             }
         } else {
             // MOBILE / NARROW VIEW (Original Column)
             Column(modifier = Modifier.fillMaxSize()) {
-                if (vm.isDesktop) {
-                    LibrarySettingsSwitcher(vm, isDark)
-                }
-                
-                if (vm.currentLibraryView.value == "CATEGORIES") {
-                    SearchBar(searchQuery, { searchQuery = it }, Res.search_placeholder)
-                }
-                LibraryDetailContent(vm, searchQuery, { searchQuery = it }, { showEditDialog = it }, false)
+                LibraryDetailContent(vm, false)
             }
         }
     }
 }
 
 @Composable
-fun SidebarContent(vm: MusicViewModel, isDark: Boolean) {
+fun SidebarContent(vm: MusicViewModel) {
     val currentView = vm.currentLibraryView.value
     val settingsViews = listOf("SETTINGS", "SETTINGS_PAGE", "TOOLS", "STATS", "ABOUT", "COMPUTER_LIBRARY", "GENERAL_SETTINGS")
     val isSettingsMode = settingsViews.any { currentView == it || currentView.startsWith(it) } || vm.selectedTab.value == 2
 
     Column(modifier = Modifier.fillMaxSize()) {
-        if (!isSettingsMode) {
-            SearchBar("", {}, Res.search_placeholder) // Simple search bar placeholder for sidebar
-        }
 
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
@@ -212,7 +195,7 @@ fun SidebarContent(vm: MusicViewModel, isDark: Boolean) {
 @Composable
 fun LibrarySettingsSwitcher(vm: MusicViewModel, isDark: Boolean) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
@@ -241,11 +224,9 @@ fun LibrarySettingsSwitcher(vm: MusicViewModel, isDark: Boolean) {
 @Composable
 fun LibraryDetailContent(
     vm: MusicViewModel,
-    searchQuery: String,
-    onSearchChange: (String) -> Unit,
-    onEdit: (Song) -> Unit,
     isWide: Boolean
 ) {
+    val searchQuery = vm.globalSearchQuery.value
     val filtered = vm.filteredSongs.filter { song ->
         val matchesSearch = if (searchQuery.isEmpty()) true 
                            else song.title.fuzzyMatches(searchQuery) || song.artist.fuzzyMatches(searchQuery)
@@ -259,8 +240,7 @@ fun LibraryDetailContent(
             vm,
             filtered,
             if (searchQuery.isNotEmpty()) "Search Results" else "Filtered: ${vm.selectedGenreFilter.value}",
-            onEdit = onEdit,
-            onBack = { onSearchChange(""); vm.selectedGenreFilter.value = null }
+            onBack = { vm.globalSearchQuery.value = ""; vm.selectedGenreFilter.value = null }
         )
     } else {
         when (vm.currentLibraryView.value) {
@@ -272,7 +252,8 @@ fun LibraryDetailContent(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    itemsIndexed(vm.categoryOrder) { index, cat ->
+                    items(vm.categoryOrder.size) { index ->
+                        val cat = vm.categoryOrder[index]
                         CategoryCard(
                             title = when(cat) {
                                 "All Songs" -> Res.all_songs
@@ -312,15 +293,13 @@ fun LibraryDetailContent(
                 vm.filteredSongs,
                 "All Songs",
                 hasSort = false,
-                onEdit = onEdit,
                 onBack = if (isWide) null else { { vm.currentLibraryView.value = "CATEGORIES" } }
             )
 
             "FAVORITES" -> SongListView(
                 vm,
-                vm.favoriteSongs,
+                vm.favoriteSongs.filter { it.title.fuzzyMatches(searchQuery) || it.artist.fuzzyMatches(searchQuery) },
                 "Favorites",
-                onEdit = onEdit,
                 onBack = if (isWide) null else { { vm.currentLibraryView.value = "CATEGORIES" } }
             )
 
@@ -330,7 +309,7 @@ fun LibraryDetailContent(
             "PLAYLISTS" -> PlaylistListView(vm, isWide)
             "SMART PLAYLISTS" -> SmartPlaylistListView(vm, isWide)
             "FOLDERS" -> FolderView(vm, Unit)
-            "SETTINGS" -> SettingsMenuView(vm) { view ->
+            "SETTINGS" -> if (!isWide) SettingsMenuView(vm) { view ->
                 if (view == "MENU") vm.currentLibraryView.value = "CATEGORIES"
                 else vm.currentLibraryView.value = if (view == "SETTINGS") "SETTINGS_PAGE" else view
             }
@@ -344,43 +323,38 @@ fun LibraryDetailContent(
             
             "ARTIST SONGS" -> SongListView(
                 vm,
-                vm.selectedArtist.value?.songs.orEmpty(),
+                vm.selectedArtist.value?.songs.orEmpty().filter { it.title.fuzzyMatches(searchQuery) || it.artist.fuzzyMatches(searchQuery) },
                 vm.selectedArtist.value?.name ?: "Artist",
-                onEdit = onEdit,
                 onBack = { vm.currentLibraryView.value = "ARTISTS" }
             )
 
             "ALBUM SONGS" -> SongListView(
                 vm,
-                vm.selectedAlbum.value?.songs.orEmpty(),
+                vm.selectedAlbum.value?.songs.orEmpty().filter { it.title.fuzzyMatches(searchQuery) || it.artist.fuzzyMatches(searchQuery) },
                 vm.selectedAlbum.value?.name ?: "Album",
-                onEdit = onEdit,
                 onBack = { vm.currentLibraryView.value = "ALBUMS" }
             )
 
             "GENRE SONGS" -> SongListView(
                 vm,
-                vm.selectedGenreObject.value?.songs.orEmpty(),
+                vm.selectedGenreObject.value?.songs.orEmpty().filter { it.title.fuzzyMatches(searchQuery) || it.artist.fuzzyMatches(searchQuery) },
                 vm.selectedGenreObject.value?.name ?: "Genre",
-                onEdit = onEdit,
                 onBack = { vm.currentLibraryView.value = "GENRES" }
             )
 
             "PLAYLIST SONGS" -> SongListView(
                 vm,
-                vm.selectedPlaylist.value?.songs.orEmpty(),
+                vm.selectedPlaylist.value?.songs.orEmpty().filter { it.title.fuzzyMatches(searchQuery) || it.artist.fuzzyMatches(searchQuery) },
                 vm.selectedPlaylist.value?.name ?: "Playlist",
                 isPlaylist = true,
-                onEdit = onEdit,
                 onBack = { vm.currentLibraryView.value = "PLAYLISTS" }
             )
 
             "SMART PLAYLIST SONGS" -> SongListView(
                 vm,
-                vm.selectedSmartPlaylist.value?.songs.orEmpty(),
+                vm.selectedSmartPlaylist.value?.songs.orEmpty().filter { it.title.fuzzyMatches(searchQuery) || it.artist.fuzzyMatches(searchQuery) },
                 vm.selectedSmartPlaylist.value?.name ?: "Smart Playlist",
                 isPlaylist = true,
-                onEdit = onEdit,
                 onBack = { vm.currentLibraryView.value = "SMART PLAYLISTS" }
             )
 
@@ -776,7 +750,7 @@ fun ArtistListView(vm: MusicViewModel, isWide: Boolean = false) {
     val isDark = vm.darkMode.value
     val bgColor = AppDesign.getBackgroundColor(isDark)
     val textColor = AppDesign.getTextColor(isDark)
-    var searchQuery by remember { mutableStateOf("") }
+    val searchQuery = vm.globalSearchQuery.value
 
     val filteredArtists = remember(vm.artists, searchQuery) {
         if (searchQuery.isEmpty()) vm.artists
@@ -786,8 +760,6 @@ fun ArtistListView(vm: MusicViewModel, isWide: Boolean = false) {
     Column(modifier = Modifier.fillMaxSize().background(bgColor)) {
         Header("Artists", vm, onBack = if (isWide) null else { { vm.currentLibraryView.value = "CATEGORIES" } })
         
-        SearchBar(searchQuery, { searchQuery = it }, "Search artists...")
-
         IconButton(onClick = { vm.isArtistSortDialogVisible.value = true }, modifier = Modifier.align(Alignment.End).padding(end = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Sort", color = JungleGreen, fontSize = 12.sp)
@@ -830,7 +802,7 @@ fun AlbumListView(vm: MusicViewModel, isWide: Boolean = false) {
     val isDark = vm.darkMode.value
     val bgColor = AppDesign.getBackgroundColor(isDark)
     val textColor = AppDesign.getTextColor(isDark)
-    var searchQuery by remember { mutableStateOf("") }
+    val searchQuery = vm.globalSearchQuery.value
 
     val filteredAlbums = remember(vm.albums, searchQuery) {
         if (searchQuery.isEmpty()) vm.albums
@@ -840,8 +812,6 @@ fun AlbumListView(vm: MusicViewModel, isWide: Boolean = false) {
     Column(modifier = Modifier.fillMaxSize().background(bgColor)) {
         Header("Albums", vm, onBack = if (isWide) null else { { vm.currentLibraryView.value = "CATEGORIES" } })
         
-        SearchBar(searchQuery, { searchQuery = it }, "Search albums...")
-
         IconButton(onClick = { vm.isAlbumSortDialogVisible.value = true }, modifier = Modifier.align(Alignment.End).padding(end = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Sort", color = JungleGreen, fontSize = 12.sp)
@@ -882,7 +852,7 @@ fun FolderView(
     val isDark = vm.darkMode.value
     val bgColor = AppDesign.getBackgroundColor(isDark)
     val textColor = AppDesign.getTextColor(isDark)
-    var searchQuery by remember { mutableStateOf("") }
+    val searchQuery = vm.globalSearchQuery.value
 
     val filteredFolders = remember(vm.folders, searchQuery) {
         if (searchQuery.isEmpty()) vm.folders
@@ -896,7 +866,7 @@ fun FolderView(
         Column(modifier = Modifier.fillMaxSize().background(bgColor)) {
             // Header removed as per user request
             
-            SearchBar(searchQuery, { searchQuery = it }, "Search folders...")
+            // SearchBar removed
             
             // ... buttons ...
 
@@ -966,7 +936,16 @@ fun FolderView(
                                     NowPlayingAnimation(barHeight = 12.dp)
                                 }
                             }
-                            Text("${f.songs.size} songs", color = Color.Gray, fontSize = 14.sp)
+                            if (f.originalPath.isNotEmpty() && f.originalPath != "Music") {
+                                Text(
+                                    f.originalPath, 
+                                    color = Color.Gray, 
+                                    fontSize = 11.sp, 
+                                    maxLines = 1, 
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text("${f.songs.size} songs", color = Color.Gray.copy(alpha = 0.7f), fontSize = 12.sp)
                         }
                         IconButton(onClick = {
                             vm.folderToManage.value = f
@@ -1020,17 +999,24 @@ fun FolderView(
             )
         }
     } else {
+        val folder = vm.selectedFolder.value
         SongListView(
             vm,
-            vm.selectedFolder.value?.songs.orEmpty(),
-            vm.selectedFolder.value?.name ?: "Folder",
-            isFolder = true
-        ) { vm.currentFolderView.value = "LIST" }
+            folder?.songs.orEmpty(),
+            folder?.name ?: "Folder",
+            isFolder = true,
+            onBack = { vm.currentFolderView.value = "LIST" }
+        )
     }
 }
 
 @Composable
-fun SearchBar(query: String, onQueryChange: (String) -> Unit, placeholder: String = "Search...") {
+fun SearchBar(
+    query: String, 
+    onQueryChange: (String) -> Unit, 
+    placeholder: String = "Search...",
+    onSearch: (() -> Unit)? = null
+) {
     val isDark = AppDesign.getBackgroundColor(true) == AppDesign.backgroundColor
     val textColor = AppDesign.getTextColor(isDark)
     
@@ -1043,13 +1029,26 @@ fun SearchBar(query: String, onQueryChange: (String) -> Unit, placeholder: Strin
         placeholder = { Text(placeholder, color = Color.Gray) },
         leadingIcon = { Icon(Icons.Default.Search, null, tint = JungleGreen) },
         trailingIcon = {
-            if (query.isNotEmpty()) {
-                IconButton(onClick = { onQueryChange("") }) {
-                    Icon(Icons.Default.Close, null, tint = Color.Gray)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { onQueryChange("") }) {
+                        Icon(Icons.Default.Close, null, tint = Color.Gray)
+                    }
+                }
+                if (onSearch != null) {
+                    IconButton(onClick = onSearch) {
+                        Icon(Icons.Default.Language, null, tint = JungleGreen)
+                    }
                 }
             }
         },
         singleLine = true,
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+            imeAction = if (onSearch != null) androidx.compose.ui.text.input.ImeAction.Search else androidx.compose.ui.text.input.ImeAction.Done
+        ),
+        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+            onSearch = { onSearch?.invoke() }
+        ),
         shape = RoundedCornerShape(12.dp),
         textStyle = LocalTextStyle.current.copy(color = textColor),
         colors = OutlinedTextFieldDefaults.colors(
@@ -1078,7 +1077,7 @@ fun SongListView(
     val bgColor = AppDesign.getBackgroundColor(isDark)
     val textColor = AppDesign.getTextColor(isDark)
     var showSongOptions by remember { mutableStateOf<Song?>(null) }
-    var searchQuery by remember { mutableStateOf("") }
+    val searchQuery = vm.globalSearchQuery.value
     val lazyListState = rememberLazyListState()
     var selectedIds by remember { mutableStateOf(setOf<Long>()) }
 
@@ -1162,8 +1161,6 @@ fun SongListView(
             }
         }
         
-        SearchBar(searchQuery, { searchQuery = it }, "Search in $title...")
-
         LazyColumn(
             modifier = Modifier.fillMaxSize(), 
             contentPadding = PaddingValues(bottom = 80.dp),
@@ -1183,10 +1180,9 @@ fun SongListView(
                                 selectedIds = if (isSelected) selectedIds - s.id else selectedIds + s.id
                             } else {
                                 if (isFolder) {
-                                    // In Folders, click just shows song details or does nothing as per request "just see folders"
-                                    // But usually we want to see the song. Let's make it not PLAY in folders if user wants playback only in library.
-                                    // For now, let's keep it but distinguish that Library is for playback.
-                                    vm.playSong(s, filteredSongs, sourceName = null, folderName = title)
+                                    // Използваме оригиналния път за по-голяма точност при намиране на опашката по-късно
+                                    val fPath = vm.selectedFolder.value?.originalPath ?: title
+                                    vm.playSong(s, filteredSongs, sourceName = null, folderName = fPath)
                                     vm.isNowPlayingFull.value = true
                                 } else {
                                     if (vm.currentSong.value?.id == s.id) {

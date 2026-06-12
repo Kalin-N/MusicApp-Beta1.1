@@ -63,119 +63,140 @@ fun App(vm: MusicViewModel) {
         Box(modifier = Modifier.fillMaxSize().background(bgColor)) {
             Scaffold(
                 topBar = {
-                    if (!vm.isDesktop) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(surfaceColor)
-                                .statusBarsPadding(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            TabRow(
-                                selectedTabIndex = vm.selectedTab.value,
-                                containerColor = Color.Transparent,
-                                contentColor = AppDesign.accentColor, // Luxor Gold
-                                modifier = Modifier.weight(1f),
-                                indicator = { tabPositions ->
-                                    if (vm.selectedTab.value < tabPositions.size) {
-                                        TabRowDefaults.SecondaryIndicator(
-                                            modifier = Modifier.tabIndicatorOffset(tabPositions[vm.selectedTab.value]),
-                                            color = AppDesign.accentColor
-                                        )
-                                    }
-                                },
-                                divider = {}) {
-                                listOf(Res.library, Res.folders, Res.settings).forEachIndexed { i, t ->
-                                    val isPlayingHere = when(i) {
-                                        0 -> vm.playingSource.value != null && vm.playingFolderName.value == null
-                                        1 -> vm.playingFolderName.value != null
-                                        else -> false
-                                    }
-                                    Tab(
-                                        selected = vm.selectedTab.value == i,
-                                        onClick = { vm.selectedTab.value = i; if (i == 2) settingsSubView = "MENU" },
-                                        text = { 
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text(
-                                                    t, 
-                                                    color = if (vm.selectedTab.value == i) JungleGreen else Color.Gray, 
-                                                    fontWeight = FontWeight.Bold, 
-                                                    fontSize = 12.sp,
-                                                    maxLines = 1
-                                                )
-                                                if (isPlayingHere) {
-                                                    Spacer(Modifier.width(4.dp))
-                                                    NowPlayingAnimation(barHeight = 10.dp, barWidth = 1.5.dp)
+                    Column(modifier = Modifier.background(surfaceColor).statusBarsPadding()) {
+                        if (!vm.isDesktop) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TabRow(
+                                    selectedTabIndex = vm.selectedTab.value,
+                                    containerColor = Color.Transparent,
+                                    contentColor = AppDesign.accentColor, // Luxor Gold
+                                    modifier = Modifier.weight(1f),
+                                    indicator = { tabPositions ->
+                                        if (vm.selectedTab.value < tabPositions.size) {
+                                            TabRowDefaults.SecondaryIndicator(
+                                                modifier = Modifier.tabIndicatorOffset(tabPositions[vm.selectedTab.value]),
+                                                color = AppDesign.accentColor
+                                            )
+                                        }
+                                    },
+                                    divider = {}) {
+                                    listOf(Res.library, Res.folders, Res.settings).forEachIndexed { i, t ->
+                                        val isPlayingHere = when(i) {
+                                            0 -> vm.playingSource.value != null && vm.playingFolderName.value == null
+                                            1 -> vm.playingFolderName.value != null
+                                            else -> false
+                                        }
+                                        Tab(
+                                            selected = vm.selectedTab.value == i,
+                                            onClick = { vm.selectedTab.value = i; if (i == 2) settingsSubView = "MENU" },
+                                            text = { 
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Text(
+                                                        t, 
+                                                        color = if (vm.selectedTab.value == i) JungleGreen else Color.Gray, 
+                                                        fontWeight = FontWeight.Bold, 
+                                                        fontSize = 12.sp,
+                                                        maxLines = 1
+                                                    )
+                                                    if (isPlayingHere) {
+                                                        Spacer(Modifier.width(4.dp))
+                                                        NowPlayingAnimation(barHeight = 10.dp, barWidth = 1.5.dp)
+                                                    }
+                                                }
+                                            },
+                                            icon = {
+                                                Box {
+                                                    Icon(
+                                                        when (i) { 0 -> AppDesign.mainLogoIcon; 1 -> Icons.Default.Folder; else -> Icons.Default.Settings },
+                                                        null,
+                                                        tint = if (vm.selectedTab.value == i) AppDesign.accentColor else Color.Gray,
+                                                        modifier = Modifier.size(24.dp)
+                                                    )
                                                 }
                                             }
-                                        },
-                                        icon = {
-                                            Box {
-                                                Icon(
-                                                    when (i) { 0 -> AppDesign.mainLogoIcon; 1 -> Icons.Default.Folder; else -> Icons.Default.Settings },
-                                                    null,
-                                                    tint = if (vm.selectedTab.value == i) AppDesign.accentColor else Color.Gray,
-                                                    modifier = Modifier.size(24.dp)
-                                                )
-                                            }
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                },
-                bottomBar = { 
-                    Column(modifier = Modifier.navigationBarsPadding().background(surfaceColor)) {
-                        // Active Mode Indicator
-                        val activeMode = when {
-                            vm.isCookingModeActive.value -> "Cooking Mode"
-                            vm.isSleepModeActive.value -> "Sleep Mode"
-                            vm.isFocusModeActive.value -> "Focus Mode"
-                            else -> null
-                        }
-
-                        if (activeMode != null) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(JungleGreen.copy(alpha = 0.15f))
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        when(activeMode) {
-                                            "Cooking Mode" -> Icons.Default.Restaurant
-                                            "Gym Mode" -> Icons.Default.FitnessCenter
-                                            "Sleep Mode" -> Icons.Default.Bedtime
-                                            else -> Icons.Default.Psychology
-                                        },
-                                        null,
-                                        tint = JungleGreen,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        activeMode,
-                                        color = JungleGreen,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                TextButton(
-                                    onClick = { vm.disableAllModes() },
-                                    contentPadding = PaddingValues(0.dp),
-                                    modifier = Modifier.height(24.dp)
-                                ) {
-                                    Text("STOP", color = Color.Red, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                                        )
+                                    }
                                 }
                             }
                         }
                         
-                        Surface(color = Color.Transparent) {
-                            PlayerBottomBar(vm)
+                        // LIBRARY / SETTINGS SWITCHER (Desktop only)
+                        if (vm.isDesktop) {
+                            LibrarySettingsSwitcher(vm, isDark)
+                        }
+                        
+                        // GLOBAL SEARCH BAR
+                        val currentView = if (vm.selectedTab.value == 0) vm.currentLibraryView.value else "FOLDERS"
+                        val isSettingsInLibrary = listOf("SETTINGS", "SETTINGS_PAGE", "TOOLS", "STATS", "ABOUT", "COMPUTER_LIBRARY", "GENERAL_SETTINGS")
+                            .any { currentView == it || currentView.startsWith(it) }
+
+                        if (vm.selectedTab.value < 2 && !vm.isNowPlayingFull.value && !isSettingsInLibrary) {
+                            SearchBar(
+                                query = vm.globalSearchQuery.value,
+                                onQueryChange = { vm.globalSearchQuery.value = it },
+                                placeholder = Res.search_placeholder,
+                                onSearch = if (currentView == "ONLINE SEARCH") { { vm.searchOnline(vm.globalSearchQuery.value) } } else null
+                            )
+                        }
+                    }
+                },
+                bottomBar = { 
+                    // Показваме долната лента само ако има песен, не сме в Full View и Адаптивният плеър е изключен
+                    if (vm.currentSong.value != null && !vm.isNowPlayingFull.value && !vm.isAdaptivePlayerEnabled.value) {
+                        Column(modifier = Modifier.navigationBarsPadding().background(surfaceColor)) {
+                            // Active Mode Indicator
+                            val activeMode = when {
+                                vm.isCookingModeActive.value -> "Cooking Mode"
+                                vm.isSleepModeActive.value -> "Sleep Mode"
+                                vm.isFocusModeActive.value -> "Focus Mode"
+                                else -> null
+                            }
+
+                            if (activeMode != null) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(JungleGreen.copy(alpha = 0.15f))
+                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            when(activeMode) {
+                                                "Cooking Mode" -> Icons.Default.Restaurant
+                                                "Gym Mode" -> Icons.Default.FitnessCenter
+                                                "Sleep Mode" -> Icons.Default.Bedtime
+                                                else -> Icons.Default.Psychology
+                                            },
+                                            null,
+                                            tint = JungleGreen,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            activeMode,
+                                            color = JungleGreen,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = { vm.disableAllModes() },
+                                        contentPadding = PaddingValues(0.dp),
+                                        modifier = Modifier.height(24.dp)
+                                    ) {
+                                        Text("STOP", color = Color.Red, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                                    }
+                                }
+                            }
+                            
+                            Surface(color = Color.Transparent) {
+                                PlayerBottomBar(vm)
+                            }
                         }
                     }
                 },
@@ -210,6 +231,11 @@ fun App(vm: MusicViewModel) {
                 }
             }
 
+            // --- ТВОЯТ ОРИГИНАЛЕН ПЛЕЪР (Вече адаптивен) ---
+            if (vm.currentSong.value != null && !vm.isNowPlayingFull.value && !vm.isDesktop) {
+                AdaptiveMiniPlayer(vm)
+            }
+
             AnimatedVisibility(
                 visible = vm.isNowPlayingFull.value,
                 enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
@@ -218,9 +244,10 @@ fun App(vm: MusicViewModel) {
                 NowPlayingFullView(vm)
             }
 
-            // Dialogs
+            // Dialogs - MOVED TO TOP LAYER
             if (vm.isLoginVisible.value) LoginDialog(vm)
             if (vm.isHistoryVisible.value) HistoryDialog(vm)
+            if (vm.isLyricsVisible.value) LyricsDialog(vm)
             if (vm.isSkipDetectionDialogVisible.value) SkipDetectionDialog(vm)
             if (vm.isDuplicateDialogVisible.value) DuplicateDialog(vm)
             if (vm.isFilterDialogVisible.value) FilterDialog(vm)
@@ -234,11 +261,6 @@ fun App(vm: MusicViewModel) {
             if (vm.isFolderMenuVisible.value) FolderMenuDialog(vm)
             if (vm.isPlaylistMenuVisible.value) PlaylistMenuDialog(vm)
             if (vm.songToEdit.value != null) EditSongDialog(vm)
-            
-            // --- ТВОЯТ ОРИГИНАЛЕН ПЛЕЪР (Вече адаптивен) ---
-            if (vm.currentSong.value != null && !vm.isNowPlayingFull.value && !vm.isDesktop) {
-                AdaptiveMiniPlayer(vm)
-            }
 
             if (vm.songToAddToPlaylist.value != null) {
                 PlaylistSelectionDialog(

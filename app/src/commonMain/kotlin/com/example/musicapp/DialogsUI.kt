@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -1277,6 +1278,79 @@ fun ShareDialog(vm: MusicViewModel) {
         confirmButton = {
             TextButton(onClick = { vm.isShareDialogVisible.value = false }) {
                 Text("Cancel", color = JungleGreen)
+            }
+        }
+    )
+}
+
+@Composable
+fun LyricsDialog(vm: MusicViewModel) {
+    val song = vm.currentSong.value ?: return
+    val isDark = vm.darkMode.value
+    val textColor = AppDesign.getTextColor(isDark)
+    val lyrics = vm.currentLyrics.value
+    val isLoading = vm.isLyricsLoading.value
+
+    AlertDialog(
+        onDismissRequest = { vm.isLyricsVisible.value = false },
+        containerColor = AppDesign.getSurfaceColor(isDark),
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Mic, null, tint = JungleGreen)
+                    Spacer(Modifier.width(12.dp))
+                    Text("Lyrics", color = textColor)
+                }
+                if (!isLoading) {
+                    IconButton(onClick = { vm.fetchLyrics(song) }) {
+                        Icon(Icons.Default.Refresh, null, tint = JungleGreen, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+        },
+        text = {
+            Box(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 200.dp, max = 500.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(color = JungleGreen)
+                } else {
+                    if (lyrics == null) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("No lyrics found.", color = Color.Gray)
+                            Spacer(Modifier.height(16.dp))
+                            Button(
+                                onClick = { vm.fetchLyrics(song) },
+                                colors = ButtonDefaults.buttonColors(containerColor = JungleGreen)
+                            ) {
+                                Text("Try Again")
+                            }
+                        }
+                    } else {
+                        val scrollState = rememberScrollState()
+                        Column(
+                            modifier = Modifier.fillMaxWidth().verticalScroll(scrollState)
+                        ) {
+                            Text(
+                                lyrics,
+                                color = textColor,
+                                fontSize = 16.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { vm.isLyricsVisible.value = false }) {
+                Text("Close", color = JungleGreen)
             }
         }
     )

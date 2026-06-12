@@ -96,6 +96,7 @@ actual class MusicViewModel(private val app: Application) : AndroidViewModel(app
     actual val isFileServerRunning: MutableState<Boolean> = mutableStateOf(false)
     actual val localIpAddress: MutableState<String> = mutableStateOf("Unknown")
     actual val isDesktop: Boolean = false
+    actual val globalSearchQuery: MutableState<String> = mutableStateOf("")
     actual val computerSongs: SnapshotStateList<Song> = mutableStateListOf()
     actual val scannedFolders: SnapshotStateList<String> = mutableStateListOf()
 
@@ -261,6 +262,9 @@ actual class MusicViewModel(private val app: Application) : AndroidViewModel(app
         loadUserPlaylists()
         loadSongsFromCache()
         bindMusicService()
+        
+        // Синхронизираме системния звук със запазения в приложението при старт
+        setPhoneVolume(volume.value)
         
         currentUserEmail.value?.let { loadUserDataFromCloud(it) }
         
@@ -910,10 +914,32 @@ actual class MusicViewModel(private val app: Application) : AndroidViewModel(app
         isNowPlayingFull.value = false
     }
 
+    private var lastVolumeWarningTime = 0L
+
     actual fun setVolume(vol: Float) {
+        val oldVol = volume.value
         volume.value = vol
         musicService?.setVolume(vol)
+        
+        // ПРОМЕНЯМЕ И СИСТЕМНИЯ ЗВУК НА ТЕЛЕФОНА
+        setPhoneVolume(vol)
+
         prefs.edit().putFloat("player_volume", vol).apply()
+
+        // Проверка за висок звук (над 80%)
+        if (vol > 0.8f && oldVol <= 0.8f) {
+            val now = System.currentTimeMillis()
+            if (now - lastVolumeWarningTime > 30000) { // Предупреждение веднъж на 30 сек
+                recognitionResult.value = "⚠️ High Volume: Careful with your hearing!"
+                viewModelScope.launch {
+                    kotlinx.coroutines.delay(4000)
+                    if (recognitionResult.value?.contains("High Volume") == true) {
+                        recognitionResult.value = null
+                    }
+                }
+                lastVolumeWarningTime = now
+            }
+        }
     }
 
     actual fun pickFolderAndScan() {

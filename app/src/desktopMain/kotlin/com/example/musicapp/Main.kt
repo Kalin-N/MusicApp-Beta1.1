@@ -177,6 +177,10 @@ fun main() {
                     } else false
                 }
             ) {
+                SideEffect {
+                    window.minimumSize = java.awt.Dimension(800, 600)
+                }
+
                 LaunchedEffect(window) {
                     val listener = object : DropTargetAdapter() {
                         override fun dragEnter(dtde: DropTargetDragEvent) {
@@ -254,12 +258,12 @@ fun main() {
                 
                 Surface(
                     shape = RoundedCornerShape(28.dp),
-                    color = Color.Transparent,
-                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(28.dp)),
+                    color = Color(0xFF121212).copy(alpha = 0.95f),
+                    modifier = Modifier.fillMaxSize(),
                     shadowElevation = 0.dp
                 ) {
                     WindowDraggableArea {
-                        Box {
+                        Box(modifier = Modifier.fillMaxSize()) {
                             MiniPlayerContent(vm)
                             Row(
                                 modifier = Modifier

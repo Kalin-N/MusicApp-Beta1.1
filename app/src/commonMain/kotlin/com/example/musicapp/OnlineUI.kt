@@ -22,7 +22,6 @@ import androidx.compose.ui.unit.sp
 
 @Composable
 fun OnlineSearchView(vm: MusicViewModel) {
-    var searchQuery by remember { mutableStateOf("") }
     val isDark = vm.darkMode.value
     val bgColor = AppDesign.getBackgroundColor(isDark)
     val textColor = AppDesign.getTextColor(isDark)
@@ -30,39 +29,9 @@ fun OnlineSearchView(vm: MusicViewModel) {
     Column(modifier = Modifier.fillMaxSize().background(bgColor)) {
         Header(Res.online_music, vm, onBack = { vm.currentLibraryView.value = "CATEGORIES" })
         
-        TextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = { Text("Search songs online (No Ads)...", color = Color.Gray) },
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = if (isDark) AppDesign.secondaryColor else Color(0xFFE0E0E0),
-                unfocusedContainerColor = if (isDark) AppDesign.secondaryColor else Color(0xFFE0E0E0),
-                focusedTextColor = textColor,
-                unfocusedTextColor = textColor
-            ),
-            leadingIcon = { Icon(Icons.Default.Search, null, tint = JungleGreen) },
-            trailingIcon = {
-                if (vm.isOnlineSearching.value) {
-                    CircularProgressIndicator(modifier = Modifier.size(24.dp), color = JungleGreen, strokeWidth = 2.dp)
-                } else {
-                    Icon(
-                        Icons.Default.Language, 
-                        null, 
-                        tint = JungleGreen,
-                        modifier = Modifier.clickable { 
-                            if (searchQuery.isNotBlank()) vm.searchOnline(searchQuery) 
-                        }
-                    )
-                }
-            },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = {
-                if (searchQuery.isNotBlank()) vm.searchOnline(searchQuery)
-            }),
-            shape = RoundedCornerShape(12.dp),
-            singleLine = true
-        )
+        if (vm.isOnlineSearching.value) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = JungleGreen)
+        }
 
         if (vm.onlineSongs.isEmpty() && !vm.isOnlineSearching.value) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

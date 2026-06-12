@@ -293,21 +293,23 @@ actual class MusicViewModel : ViewModel() {
             viewModelScope.launch { 
                 scanForMusic() 
                 
-                // СИНХРОНИЗИРАНЕ С ПЛЕЙЛИСТИ
+                // СИНХРОНИЗИРАНЕ С ПЛЕЙЛИСТИ (с новата mirror логика)
                 val folderName = File(path).name
                 val folderSongs = allSongsMasterList.filter { it.path.startsWith(path) }
-                if (folderSongs.isNotEmpty() && playlists.none { it.name == folderName }) {
-                    val newPlaylist = Playlist(name = folderName, songs = folderSongs)
-                    playlists.add(newPlaylist)
-                    
-                    // Копираме иконата (ръчна или автоматична)
-                    val icon = folderIcons[folderName] ?: getAutoIcon(folderName)
-                    icon?.let {
-                        playlistIcons[newPlaylist.id] = it
-                        savePlaylistIcons()
+                
+                if (folderSongs.isNotEmpty()) {
+                    val mirrorId = "mirror_${path.hashCode()}"
+                    if (playlists.none { it.id == mirrorId }) {
+                        val newPlaylist = Playlist(id = mirrorId, name = folderName, songs = folderSongs)
+                        playlists.add(newPlaylist)
+                        
+                        val icon = folderIcons[folderName] ?: getAutoIcon(folderName)
+                        icon?.let {
+                            playlistIcons[newPlaylist.id] = it
+                            savePlaylistIcons()
+                        }
+                        saveUserPlaylists()
                     }
-                    
-                    saveUserPlaylists()
                 }
             }
         }
@@ -420,8 +422,9 @@ actual class MusicViewModel : ViewModel() {
             println("Error extracting metadata for ${file.name}: ${e.message}")
         }
 
-        // УНИВЕРСАЛНО ID на база метаданни
-        val universalId = (title.lowercase().trim() + artist.lowercase().trim()).hashCode().toLong()
+        // Уникално ID на база метаданни и път. Това предотвратява еднакви песни 
+        // в различни папки (напр. Minecraft) да се сливат в плейлистите.
+        val universalId = (title.lowercase().trim() + artist.lowercase().trim() + file.absolutePath).hashCode().toLong()
 
         return Song(
             id = universalId,
@@ -447,9 +450,13 @@ actual class MusicViewModel : ViewModel() {
         
         val newFolders = mutableListOf<Folder>()
         
-        // 1. Папки с музика (само не-архивирани)
-        filteredSongs.groupBy { java.io.File(it.path).parentFile?.name ?: "Music" }.forEach { (name, songs) -> 
-            newFolders.add(Folder(name, songs, songs.firstOrNull()?.path ?: "")) 
+        // 1. Папки с музика (само не-архивирани) - групираме по пълния път на папката
+        filteredSongs.groupBy { 
+            val file = java.io.File(it.path)
+            file.parent ?: "Music"
+        }.forEach { (path, songs) -> 
+            val folderName = if (path != "Music") java.io.File(path).name else "Music"
+            newFolders.add(Folder(folderName, songs, path))
         }
 
         // 2. Добавяме и празните папки от настройките
@@ -485,24 +492,29 @@ actual class MusicViewModel : ViewModel() {
             folders.addAll(newFolders)
         }
 
-        artists.clear(); result.groupBy { it.artist }.forEach { (name, songs) -> artists.add(Artist(name, songs)) }
-        albums.clear(); result.groupBy { it.album }.forEach { (name, songs) -> albums.add(Album(name, songs.firstOrNull()?.artist ?: "Unknown", songs)) }
-        genres.clear(); result.groupBy { it.genre }.forEach { (name, songs) -> genres.add(Genre(name, songs)) }
+        artists.clear(); filteredSongs.groupBy { it.artist }.forEach { (name, songs) -> artists.add(Artist(name, songs)) }
+        albums.clear(); filteredSongs.groupBy { it.album }.forEach { (name, songs) -> albums.add(Album(name, songs.firstOrNull()?.artist ?: "Unknown", songs)) }
+        genres.clear(); filteredSongs.groupBy { it.genre }.forEach { (name, songs) -> genres.add(Genre(name, songs)) }
 
         // Зареждаме любими и плейлисти, тъй като вече имаме сканирани песни
         loadUserFavorites()
         loadUserPlaylists()
 
         // Auto-mirror folders to playlists
+        // Използваме уникални Mirror ID-та, за да не се застъпват с ръчните плейлисти
         folders.forEach { folder ->
             if (folder.songs.isNotEmpty()) {
-                val existing = playlists.find { it.name == folder.name }
+                val mirrorId = "mirror_${folder.originalPath.hashCode()}"
+                val existing = playlists.find { it.id == mirrorId }
                 val iconToCopy = folderIcons[folder.name] ?: getAutoIcon(folder.name)
 
                 if (existing == null) {
-                    val newPlaylist = Playlist(name = folder.name, songs = folder.songs)
-                    playlists.add(newPlaylist)
-                    iconToCopy?.let { playlistIcons[newPlaylist.id] = it }
+                    // Създаваме автоматичен плейлист само ако името е свободно
+                    if (playlists.none { it.name == folder.name }) {
+                        val newPlaylist = Playlist(id = mirrorId, name = folder.name, songs = folder.songs)
+                        playlists.add(newPlaylist)
+                        iconToCopy?.let { playlistIcons[newPlaylist.id] = it }
+                    }
                 } else {
                     val idx = playlists.indexOf(existing)
                     if (idx != -1) {
@@ -515,6 +527,7 @@ actual class MusicViewModel : ViewModel() {
         savePlaylistIcons()
         saveUserPlaylists()
         saveSongsToCache(result)
+        loadHistory()
 
         // Възстановяваме последната песен след сканиране
         if (currentSong.value == null) {
@@ -640,6 +653,12 @@ actual class MusicViewModel : ViewModel() {
         // Sync with Cloud
         syncPlaybackState(song, 0f)
 
+        // Добавяне в историята
+        playbackHistory.removeAll { it.id == song.id }
+        playbackHistory.add(0, song)
+        if (playbackHistory.size > 50) playbackHistory.removeAt(playbackHistory.size - 1)
+        saveHistory()
+
         // Проверка за често повторение
         val now = System.currentTimeMillis()
         val timestamps = recentPlayTimestamps.getOrPut(song.id) { mutableListOf() }
@@ -665,13 +684,15 @@ actual class MusicViewModel : ViewModel() {
             originalQueue = source
             updateQueue(song)
         } else if (isShuffle.value && !currentQueue.any { it.id == song.id }) {
-            updateQueue(song)
+             updateQueue(song)
         }
 
         // Increment play count
         val currentCount = playCounts[song.id] ?: 0
         playCounts[song.id] = currentCount + 1
         savePlayCounts()
+        
+        fetchLyrics(song)
 
         currentFile = File(song.path)
         startPlayback(0)
@@ -767,16 +788,36 @@ actual class MusicViewModel : ViewModel() {
         }
     }
 
-    private fun updateQueue(startingSong: Song? = currentSong.value) {
+    private fun updateQueue(startingSong: Song? = currentSong.value, isExhausted: Boolean = false) {
         if (isShuffle.value) {
-            if (startingSong != null) {
-                val others = originalQueue.filter { it.id != startingSong.id }.shuffled()
+            // Взимаме ID-тата на последните 20 слушани песни, за да ги избегнем в началото на новия Shuffle
+            val recentIds = playbackHistory.take(20).map { it.id }.toSet()
+            
+            if (startingSong != null && !isExhausted) {
+                // Ако започваме от конкретна песен (не сме стигнали края)
+                val others = originalQueue.filter { it.id != startingSong.id }
+                // Разделяме останалите на "скоро слушани" и "отдавна слушани"
+                val (recent, notRecent) = others.partition { it.id in recentIds }
+                
+                val shuffledOthers = notRecent.shuffled() + recent.shuffled()
+                
                 currentQueue.clear()
                 currentQueue.add(startingSong)
-                currentQueue.addAll(others)
+                currentQueue.addAll(shuffledOthers)
             } else {
+                // Ако сме стигнали края или нямаме начална песен
+                val toShuffle = if (isExhausted && startingSong != null) {
+                    originalQueue.filter { it.id != startingSong.id }
+                } else {
+                    originalQueue
+                }
+                
+                val (recent, notRecent) = toShuffle.partition { it.id in recentIds }
+                val newQueue = notRecent.shuffled() + recent.shuffled()
+                
                 currentQueue.clear()
-                currentQueue.addAll(originalQueue.shuffled())
+                // Ако сме били накрая, гарантираме че новата първа песен е различна
+                currentQueue.addAll(newQueue)
             }
         } else {
             currentQueue.clear()
@@ -879,7 +920,10 @@ actual class MusicViewModel : ViewModel() {
             if (nextIdx < currentQueue.size) {
                 playSong(currentQueue[nextIdx], emptyList(), playingSource.value, playingFolderName.value)
             } else if (repeatMode.value == "ALL") {
-                if (isShuffle.value) updateQueue()
+                if (isShuffle.value) {
+                    // Разбъркваме наново, но отбелязваме, че сме изчерпали текущата опашка
+                    updateQueue(cur, isExhausted = true)
+                }
                 if (currentQueue.isNotEmpty()) playSong(currentQueue[0], emptyList(), playingSource.value, playingFolderName.value)
             } else {
                 stopPlayback()
@@ -972,6 +1016,11 @@ actual class MusicViewModel : ViewModel() {
                 isLoginVisible.value = false
                 settings.putString("last_user_email", e)
                 settings.putString("last_user_name", name)
+
+                loadUserFavorites()
+                loadUserPlaylists()
+                loadHistory()
+                loadPlayCounts()
 
                 startCloudSync(e)
                 println("Logged in successfully: $name")
@@ -1187,9 +1236,30 @@ actual class MusicViewModel : ViewModel() {
         }
     }
 
+    private var lastVolumeWarningTime = 0L
+
     actual fun setVolume(vol: Float) { 
+        val oldVol = volume.value
         volume.value = vol 
         settings.putFloat("player_volume", vol)
+        
+        // РЕАЛНО ПРОМЕНЯМЕ ЗВУКА НА WINDOWS
+        setDesktopLineVolume(vol)
+        
+        // Проверка за висок звук (над 80%)
+        if (vol > 0.8f && oldVol <= 0.8f) {
+            val now = System.currentTimeMillis()
+            if (now - lastVolumeWarningTime > 30000) {
+                recognitionResult.value = "⚠️ High Volume: Careful with your hearing!"
+                viewModelScope.launch {
+                    kotlinx.coroutines.delay(4000)
+                    if (recognitionResult.value?.contains("High Volume") == true) {
+                        recognitionResult.value = null
+                    }
+                }
+                lastVolumeWarningTime = now
+            }
+        }
     }
     actual fun seekTo(pos: Float) { 
         val wasPlaying = isPlaying.value
@@ -1229,7 +1299,26 @@ actual class MusicViewModel : ViewModel() {
         if (favsStr.isEmpty()) return
         val favIds = favsStr.split(",").toSet()
         favoriteSongs.clear()
-        favoriteSongs.addAll(filteredSongs.filter { favIds.contains(it.id.toString()) })
+        
+        val currentSongs = filteredSongs.toList()
+        favIds.forEach { idStr ->
+            val id = idStr.toLongOrNull() ?: return@forEach
+            // Търсим по точно ID
+            val exact = currentSongs.find { it.id == id }
+            if (exact != null) {
+                if (!favoriteSongs.any { it.id == exact.id }) favoriteSongs.add(exact)
+                return@forEach
+            }
+            
+            // Миграция: ако има няколко съвпадения (напр. едно в Minecraft и едно в Music),
+            // предпочитаме това, което НЕ е в Minecraft, за да не се "заразяват" плейлистите.
+            val matches = currentSongs.filter { (it.title.lowercase().trim() + it.artist.lowercase().trim()).hashCode().toLong() == id }
+            val bestMatch = matches.find { !it.path.lowercase().contains("minecraft") } ?: matches.firstOrNull()
+            
+            if (bestMatch != null && !favoriteSongs.any { it.id == bestMatch.id }) {
+                favoriteSongs.add(bestMatch)
+            }
+        }
     }
 
     private fun saveUserFavorites() {
@@ -1254,12 +1343,20 @@ actual class MusicViewModel : ViewModel() {
         val data = settings.getString("playlists_$user", "")
         if (data.isEmpty()) return
         playlists.clear()
+        val currentSongs = filteredSongs.toList()
+        
         data.split("|||").forEach { line ->
             val parts = line.split("::")
             if (parts.size >= 2) {
                 val name = parts[0]
                 val ids = parts[1].split(",").filter { it.isNotEmpty() }
-                val songList = filteredSongs.filter { ids.contains(it.id.toString()) }
+                
+                val songList = ids.mapNotNull { idStr ->
+                    val id = idStr.toLongOrNull() ?: return@mapNotNull null
+                    currentSongs.find { it.id == id }
+                    ?: currentSongs.find { (it.title.lowercase().trim() + it.artist.lowercase().trim()).hashCode().toLong() == id }
+                }.distinctBy { it.id }
+
                 playlists.add(Playlist(name = name, songs = songList))
             }
         }
@@ -1348,6 +1445,29 @@ actual class MusicViewModel : ViewModel() {
         }
     }
 
+    private fun saveHistory() {
+        val user = currentUserEmail.value ?: "default"
+        val historyIds = playbackHistory.map { it.id }
+        settings.putString("playback_history_$user", historyIds.joinToString(","))
+    }
+
+    private fun loadHistory() {
+        val user = currentUserEmail.value ?: "default"
+        val historyStr = settings.getString("playback_history_$user", "")
+        if (historyStr.isNotEmpty()) {
+            val ids = historyStr.split(",").mapNotNull { it.toLongOrNull() }
+            playbackHistory.clear()
+            val masterList = allSongsMasterList.toList()
+            ids.forEach { id ->
+                val song = masterList.find { it.id == id }
+                ?: masterList.find { (it.title.lowercase().trim() + it.artist.lowercase().trim()).hashCode().toLong() == id }
+                
+                song?.let { playbackHistory.add(it) }
+            }
+        }
+    }
+
+
     private fun loadArchivedSongs() {
         val set = settings.getString("archived_songs", "")
         archivedSongIds.clear()
@@ -1427,8 +1547,38 @@ actual class MusicViewModel : ViewModel() {
         
         if (shouldScan) scanForMusic()
     }
-    actual fun fetchLyrics(song: Song) {}
-    actual fun saveManualLyrics(song: Song, lyrics: String) {}
+    actual fun fetchLyrics(song: Song) {
+        viewModelScope.launch {
+            isLyricsLoading.value = true
+            currentLyrics.value = null
+            syncedLyrics.clear()
+            
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    val encodedArtist = java.net.URLEncoder.encode(song.artist, "UTF-8")
+                    val encodedTitle = java.net.URLEncoder.encode(song.title, "UTF-8")
+                    val url = "https://api.lyrics.ovh/v1/$encodedArtist/$encodedTitle"
+                    val client = HttpClient(io.ktor.client.engine.cio.CIO)
+                    val response: HttpResponse = client.get(url)
+                    val body = response.bodyAsText()
+                    client.close()
+                    val map = Gson().fromJson(body, Map::class.java)
+                    map["lyrics"] as? String
+                } catch (e: Exception) {
+                    null
+                }
+            }
+
+            if (currentSong.value?.id == song.id) {
+                currentLyrics.value = result ?: "Lyrics not found for this song."
+            }
+            isLyricsLoading.value = false
+        }
+    }
+    actual fun saveManualLyrics(song: Song, lyrics: String) {
+        currentLyrics.value = lyrics
+        settings.putString("manual_lyrics_${song.id}", lyrics)
+    }
     // --- Таймер за заспиване ---
     private var sleepTimerJob: kotlinx.coroutines.Job? = null
 
@@ -2011,6 +2161,7 @@ actual class MusicViewModel : ViewModel() {
     }
 
     actual val isDesktop: Boolean = true
+    actual val globalSearchQuery: MutableState<String> = mutableStateOf("")
     actual val computerSongs: SnapshotStateList<Song> = mutableStateListOf()
     actual val isAdaptivePlayerEnabled: MutableState<Boolean> = mutableStateOf(settings.getBoolean("adaptive_player_enabled", true))
     actual val miniPlayerOffset: MutableState<Pair<Float, Float>> = mutableStateOf(

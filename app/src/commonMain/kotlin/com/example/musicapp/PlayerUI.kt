@@ -50,6 +50,7 @@ fun AdaptiveMiniPlayer(vm: MusicViewModel) {
             .shadow(20.dp, RoundedCornerShape(28.dp))
             .clip(RoundedCornerShape(28.dp))
             .background(Color.Black)
+            .pointerInput(Unit) {} // Блокира докосванията да не минават към библиотеката отдолу
             .pointerInput(Unit) {
                 detectDragGestures(
                     onDrag = { change, dragAmount ->
@@ -86,7 +87,7 @@ fun MiniPlayerContent(vm: MusicViewModel, onClose: (() -> Unit)? = null) {
     var sliderPos by remember(song) { mutableStateOf(vm.playerPosition.value) }
     val isDragging = remember { mutableStateOf(false) }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(28.dp))) {
         // Плътен фон, който не пропуска нещата отзад, но запазва лек блясък
         Box(modifier = Modifier.fillMaxSize().background(Color(0xFF121212).copy(alpha = 0.95f)))
         
@@ -179,7 +180,7 @@ fun MiniPlayerContent(vm: MusicViewModel, onClose: (() -> Unit)? = null) {
                     activeTrackColor = JungleGreen,
                     inactiveTrackColor = Color.White.copy(alpha = 0.2f)
                 ),
-                modifier = Modifier.height(16.dp).fillMaxWidth()
+                modifier = Modifier.height(32.dp).fillMaxWidth().padding(horizontal = 4.dp)
             )
 
             Row(
@@ -187,13 +188,49 @@ fun MiniPlayerContent(vm: MusicViewModel, onClose: (() -> Unit)? = null) {
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = { vm.toggleFavorite(song) }, modifier = Modifier.size(32.dp)) {
-                    Icon(
-                        if (vm.isSongFavorite(song)) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                        null,
-                        tint = if (vm.isSongFavorite(song)) JungleGreen else textColor,
-                        modifier = Modifier.size(18.dp)
-                    )
+                var showOptions by remember { mutableStateOf(false) }
+
+                Box {
+                    IconButton(onClick = { showOptions = true }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.MoreVert, null, tint = textColor, modifier = Modifier.size(20.dp))
+                    }
+
+                    DropdownMenu(
+                        expanded = showOptions,
+                        onDismissRequest = { showOptions = false },
+                        modifier = Modifier.background(Color(0xFF1E1E1E).copy(alpha = 0.9f))
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(if (vm.isSongFavorite(song)) "Remove Favorite" else "Add Favorite", color = Color.White) },
+                            leadingIcon = { 
+                                Icon(
+                                    if (vm.isSongFavorite(song)) Icons.Default.Favorite else Icons.Default.FavoriteBorder, 
+                                    null, 
+                                    tint = if (vm.isSongFavorite(song)) JungleGreen else Color.Gray
+                                ) 
+                            },
+                            onClick = { 
+                                vm.toggleFavorite(song)
+                                showOptions = false
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Archive", color = Color.White) },
+                            leadingIcon = { Icon(Icons.Default.Archive, null, tint = Color.Gray) },
+                            onClick = { 
+                                vm.archiveSong(song)
+                                showOptions = false
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Delete", color = Color.Red) },
+                            leadingIcon = { Icon(Icons.Default.Delete, null, tint = Color.Red) },
+                            onClick = { 
+                                vm.deleteSong(song)
+                                showOptions = false
+                            }
+                        )
+                    }
                 }
 
                 IconButton(onClick = { vm.previousSong() }, modifier = Modifier.size(32.dp)) {
@@ -247,21 +284,10 @@ fun NowPlayingFullView(vm: MusicViewModel) {
     val bgColor = AppDesign.getBackgroundColor(isDark)
     var showFullPlayerOptions by remember { mutableStateOf(false) }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        // Динамичен размит фон от обложката
-        Box(modifier = Modifier.fillMaxSize().blur(100.dp).graphicsLayer(alpha = 0.5f)) {
-            PlatformCircularImage(
-                uri = song.customArt,
-                fallbackIcon = Icons.Default.MusicNote,
-                size = 1000,
-                isCircular = false,
-                songUriForFallback = song.uri
-            )
-        }
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) {}) {
+        // Нов динамичен фон с плавно движещи се цветни кръгове от обложката
+        AnimatedMeshBackground(song, vm.isPlaying.value)
         
-        // Тъмен градиент/слой за по-добър контраст
-        Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)))
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -408,6 +434,15 @@ fun NowPlayingFullView(vm: MusicViewModel) {
                         horizontalArrangement = Arrangement.SpaceAround,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        IconButton(onClick = { vm.toggleFavorite(song) }) {
+                            Icon(
+                                if (vm.isSongFavorite(song)) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                null,
+                                tint = if (vm.isSongFavorite(song)) JungleGreen else Color.White.copy(alpha = 0.5f),
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+
                         IconButton(onClick = { vm.toggleShuffle() }) {
                             Icon(
                                 Icons.Default.Shuffle, 
@@ -432,6 +467,41 @@ fun NowPlayingFullView(vm: MusicViewModel) {
                                 null,
                                 tint = if (vm.repeatMode.value == "ONE") JungleGreen else Color.White.copy(alpha = 0.5f),
                                 modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(24.dp))
+
+                    // Volume Control
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            if (vm.volume.value > 0.8f) Icons.AutoMirrored.Filled.VolumeUp else if (vm.volume.value > 0.4f) Icons.AutoMirrored.Filled.VolumeUp else if (vm.volume.value > 0f) Icons.AutoMirrored.Filled.VolumeDown else Icons.AutoMirrored.Filled.VolumeOff,
+                            null,
+                            tint = if (vm.volume.value > 0.8f) Color.Red else Color.White.copy(alpha = 0.6f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                        
+                        Slider(
+                            value = vm.volume.value,
+                            onValueChange = { vm.setVolume(it) },
+                            modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                            colors = SliderDefaults.colors(
+                                thumbColor = if (vm.volume.value > 0.8f) Color.Red else Color.White,
+                                activeTrackColor = if (vm.volume.value > 0.8f) Color.Red else JungleGreen,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.1f)
+                            )
+                        )
+
+                        if (vm.volume.value > 0.8f) {
+                            Text(
+                                "HIGH",
+                                color = Color.Red,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Black
                             )
                         }
                     }
@@ -560,6 +630,18 @@ fun PlayerBottomBar(vm: MusicViewModel) {
                 modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (song != null) {
+                    IconButton(onClick = { vm.toggleFavorite(song) }, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            if (vm.isSongFavorite(song)) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            null,
+                            tint = if (vm.isSongFavorite(song)) JungleGreen else textColor,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                }
+
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.size(44.dp),
